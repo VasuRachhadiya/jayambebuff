@@ -1,0 +1,69 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Owner {
+  id           String    @id @default(uuid())
+  username     String    @unique
+  passwordHash String    @map("password_hash")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+  sessions     Session[]
+
+  @@map("owners")
+}
+
+model Session {
+  id          String    @id @default(uuid())
+  ownerId     String    @map("owner_id")
+  tokenHash   String    @unique @map("token_hash")
+  userAgent   String?   @map("user_agent")
+  deviceLabel String?   @map("device_label")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  lastSeenAt  DateTime  @default(now()) @map("last_seen_at")
+  revokedAt   DateTime? @map("revoked_at")
+  owner       Owner     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@map("sessions")
+}
+
+model Challan {
+  id             String        @id @default(uuid())
+  challanNo      Int           @unique @map("challan_no")
+  challanDate    String        @map("challan_date")
+  partyName      String        @map("party_name")
+  partyAddress   String        @map("party_address")
+  vehicleNumber  String        @map("vehicle_number")
+  partyChallanNo String        @map("party_challan_no")
+  totalQuantity  Int           @default(0) @map("total_quantity")
+  driveFileId    String?       @map("drive_file_id")
+  driveSyncedAt  DateTime?     @map("drive_synced_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  items          ChallanItem[]
+
+  @@index([challanNo(sort: Desc)])
+  @@index([partyName])
+  @@index([challanDate])
+  @@map("challans")
+}
+
+model ChallanItem {
+  id              String  @id @default(uuid())
+  challanId       String  @map("challan_id")
+  rowIndex        Int     @map("row_index")
+  itemName        String  @map("item_name")
+  itemDescription String  @default("") @map("item_description")
+  pcNo            String  @map("pc_no")
+  quantity        Int
+  challan         Challan @relation(fields: [challanId], references: [id], onDelete: Cascade)
+
+  @@unique([challanId, rowIndex])
+  @@map("challan_items")
+}

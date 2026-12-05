@@ -1,0 +1,421 @@
+import crypto from "crypto";
+import { getPool } from "./pool";
+import { ensureDatabaseInitialized } from "./init";
+import type {
+  ChallanDTO,
+  ChallanItemDTO,
+  ChallanSuggestions,
+  PartySuggestion,
+} from "@/lib/types";
+
+export function formatChallanDateIST(date = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).formatToParts(date);
+
+  const day = parts.find((p) => p.type === "day")?.value ?? "01";
+  const month = parts.find((p) => p.type === "month")?.value ?? "01";
+  const year = parts.find((p) => p.type === "year")?.value ?? "2026";
+  return `${day}-${month}-${year}`;
+}
+
+interface RawChallanRow {
+  id: string;
+  challan_no: number;
+  challan_date: string;
+  party_name: string;
+  party_address: string;
+  vehicle_number: string;
+  party_challan_no: string;
+  total_quantity: number;
+  drive_file_id: string | null;
+  drive_synced_at: Date | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+interface RawItemRow {
+  id: string;
+  challan_id: string;
+  row_index: number;
+  item_name: string;
+  item_description: string;
+  pc_no: string;
+  quantity: number;
+}
+
+function mapChallan(
+  row: RawChallanRow,
+  items: RawItemRow[]
+): ChallanDTO {
+  const mappedItems: ChallanItemDTO[] = items
+    .sort((a, b) => a.row_index - b.row_index)
+    .map((item) => ({
+      id: item.id,
+      rowIndex: item.row_index,
+      itemName: item.item_name,
+      itemDescription: item.item_description,
+      pcNo: item.pc_no,
+      quantity: item.quantity,
+    }));
+
+  return {
+    id: row.id,
+    challanNo: row.challan_no,
+    challanDate: row.challan_date,
+    partyName: row.party_name,
+    partyAddress: row.party_address,
+    vehicleNumber: row.vehicle_number,
+    partyChallanNo: row.party_challan_no,
+    totalQuantity: row.total_quantity,
+    driveFileId: row.drive_file_id,
+    driveSyncedAt: row.drive_synced_at
+      ? row.drive_synced_at.toISOString()
+      : null,
+    createdAt: row.created_at.toISOString(),
+    updatedAt: row.updated_at.toISOString(),
+    items: mappedItems,
+  };
+}
+
+export async function listChallans(filters?: {
+  search?: string;
+  date?: string;
+}): Promise<ChallanDTO[]> {
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+
+  const whereClauses: string[] = [];
+  const params: unknown[] = [];
+
+  if (filters?.search?.trim()) {
+    const q = `%${filters.search.trim()}%`;
+    params.push(q);
+    whereClauses.push(
+      `(CAST(c.challan_no AS TEXT) ILIKE $${params.length} OR c.party_name ILIKE $${params.length} OR c.party_challan_no ILIKE $${params.length} OR c.vehicle_number ILIKE $${params.length})`
+    );
+  }
+
+  if (filters?.date?.trim()) {
+    params.push(filters.date.trim());
+    whereClauses.push(`c.challan_date = $${params.length}`);
+  }
+
+  const whereSql =
+    whereClauses.length > 0 ? `WHERE ${whereClauses.join(" AND ")}` : "";
+
+  const challansRes = await pool.query<RawChallanRow>(
+    `SELECT c.*
+     FROM challans c
+     ${whereSql}
+     ORDER BY c.challan_no DESC`,
+    params
+  );
+
+  if (challansRes.rows.length === 0) return [];
+
+  const challanIds = challansRes.rows.map((r) => r.id);
+  const itemsRes = await pool.query<RawItemRow>(
+    `SELECT *
+     FROM challan_items
+     WHERE challan_id = ANY($1::text[])
+     ORDER BY row_index ASC`,
+    [challanIds]
+  );
+
+  const itemsByChallan = new Map<string, RawItemRow[]>();
+  for (const item of itemsRes.rows) {
+    const list = itemsByChallan.get(item.challan_id) ?? [];
+    list.push(item);
+    itemsByChallan.set(item.challan_id, list);
+  }
+
+  return challansRes.rows.map((c) =>
+    mapChallan(c, itemsByChallan.get(c.id) ?? [])
+  );
+}
+
+export async function getChallanById(id: string): Promise<ChallanDTO | null> {
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+  const challanRes = await pool.query<RawChallanRow>(
+    `SELECT * FROM challans WHERE id = $1 LIMIT 1`,
+    [id]
+  );
+  const row = challanRes.rows[0];
+  if (!row) return null;
+
+  const itemsRes = await pool.query<RawItemRow>(
+    `SELECT * FROM challan_items WHERE challan_id = $1 ORDER BY row_index ASC`,
+    [id]
+  );
+
+  return mapChallan(row, itemsRes.rows);
+}
+
+export interface CreateChallanPayload {
+  partyName: string;
+  partyAddress: string;
+  vehicleNumber: string;
+  partyChallanNo: string;
+  items: Array<{
+    itemName: string;
+    itemDescription: string;
+    pcDigits: string;
+    quantity: number;
+  }>;
+}
+
+export async function createChallan(
+  payload: CreateChallanPayload
+): Promise<ChallanDTO> {
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+  const client = await pool.connect();
+
+  const challanId = crypto.randomUUID();
+  const challanDate = formatChallanDateIST();
+  const totalQuantity = payload.items.reduce((sum, i) => sum + i.quantity, 0);
+
+  try {
+    await client.query("BEGIN");
+
+    // Atomic sequence allocation via DEFAULT nextval('challan_no_seq')
+    const insertRes = await client.query<RawChallanRow>(
+      `INSERT INTO challans (
+        id, challan_no, challan_date, party_name, party_address,
+        vehicle_number, party_challan_no, total_quantity
+      )
+      VALUES ($1, nextval('challan_no_seq'), $2, $3, $4, $5, $6, $7)
+      RETURNING *`,
+      [
+        challanId,
+        challanDate,
+        payload.partyName,
+        payload.partyAddress,
+        payload.vehicleNumber,
+        payload.partyChallanNo,
+        totalQuantity,
+      ]
+    );
+
+    const createdRow = insertRes.rows[0];
+    const insertedItems: RawItemRow[] = [];
+
+    for (let idx = 0; idx < payload.items.length; idx++) {
+      const item = payload.items[idx];
+      const itemId = crypto.randomUUID();
+      const formattedPcNo = `R-${item.pcDigits}`;
+      const itemRes = await client.query<RawItemRow>(
+        `INSERT INTO challan_items (
+          id, challan_id, row_index, item_name, item_description, pc_no, quantity
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING *`,
+        [
+          itemId,
+          challanId,
+          idx + 1,
+          item.itemName,
+          item.itemDescription,
+          formattedPcNo,
+          item.quantity,
+        ]
+      );
+      insertedItems.push(itemRes.rows[0]);
+    }
+
+    await client.query("COMMIT");
+    return mapChallan(createdRow, insertedItems);
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export interface UpdateChallanPayload extends CreateChallanPayload {
+  challanDate?: string;
+}
+
+export async function updateChallan(
+  id: string,
+  payload: UpdateChallanPayload
+): Promise<ChallanDTO | null> {
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+  const client = await pool.connect();
+
+  const totalQuantity = payload.items.reduce((sum, i) => sum + i.quantity, 0);
+
+  try {
+    await client.query("BEGIN");
+
+    // Lock existing row; challan_no is NEVER modified
+    const existingRes = await client.query<RawChallanRow>(
+      `SELECT * FROM challans WHERE id = $1 FOR UPDATE`,
+      [id]
+    );
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+
+    const nextDate = payload.challanDate ?? existing.challan_date;
+
+    const updateRes = await client.query<RawChallanRow>(
+      `UPDATE challans
+       SET challan_date = $1,
+           party_name = $2,
+           party_address = $3,
+           vehicle_number = $4,
+           party_challan_no = $5,
+           total_quantity = $6,
+           updated_at = NOW()
+       WHERE id = $7
+       RETURNING *`,
+      [
+        nextDate,
+        payload.partyName,
+        payload.partyAddress,
+        payload.vehicleNumber,
+        payload.partyChallanNo,
+        totalQuantity,
+        id,
+      ]
+    );
+
+    await client.query(`DELETE FROM challan_items WHERE challan_id = $1`, [id]);
+
+    const insertedItems: RawItemRow[] = [];
+    for (let idx = 0; idx < payload.items.length; idx++) {
+      const item = payload.items[idx];
+      const itemId = crypto.randomUUID();
+      const formattedPcNo = `R-${item.pcDigits}`;
+      const itemRes = await client.query<RawItemRow>(
+        `INSERT INTO challan_items (
+          id, challan_id, row_index, item_name, item_description, pc_no, quantity
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
+        RETURNING *`,
+        [
+          itemId,
+          id,
+          idx + 1,
+          item.itemName,
+          item.itemDescription,
+          formattedPcNo,
+          item.quantity,
+        ]
+      );
+      insertedItems.push(itemRes.rows[0]);
+    }
+
+    await client.query("COMMIT");
+    return mapChallan(updateRes.rows[0], insertedItems);
+  } catch (err) {
+    await client.query("ROLLBACK");
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function deleteChallan(id: string): Promise<boolean> {
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+  // Note: deleting never resets challan_no_seq, guaranteeing challan_no is never repeated.
+  const res = await pool.query(`DELETE FROM challans WHERE id = $1`, [id]);
+  return (res.rowCount ?? 0) > 0;
+}
+
+export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+
+  const partiesRes = await pool.query<{
+    party_name: string;
+    party_address: string;
+  }>(`
+    SELECT DISTINCT ON (LOWER(party_name))
+      party_name,
+      party_address
+    FROM challans
+    ORDER BY LOWER(party_name), created_at DESC
+    LIMIT 50
+  `);
+
+  const vehiclesRes = await pool.query<{ vehicle_number: string }>(`
+    SELECT DISTINCT ON (LOWER(vehicle_number))
+      vehicle_number
+    FROM challans
+    WHERE TRIM(vehicle_number) <> ''
+    ORDER BY LOWER(vehicle_number), created_at DESC
+    LIMIT 50
+  `);
+
+  const parties: PartySuggestion[] = partiesRes.rows.map((r) => ({
+    partyName: r.party_name,
+    partyAddress: r.party_address,
+  }));
+
+  const vehicles = vehiclesRes.rows.map((r) => r.vehicle_number);
+
+  return { parties, vehicles };
+}
+
+/**
+ * Lightweight sync signature for real-time cross-device updates when
+ * Supabase Realtime WebSockets are not configured.
+ */
+export async function getChallansSyncVersion(): Promise<{
+  count: number;
+  latestUpdatedAt: string | null;
+  maxChallanNo: number;
+}> {
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+  const { rows } = await pool.query<{
+    count: string;
+    latest_updated_at: Date | null;
+    max_challan_no: number | null;
+  }>(`
+    SELECT
+      COUNT(*)::text AS count,
+      MAX(updated_at) AS latest_updated_at,
+      MAX(challan_no) AS max_challan_no
+    FROM challans
+  `);
+
+  const row = rows[0];
+  return {
+    count: Number(row?.count ?? "0"),
+    latestUpdatedAt: row?.latest_updated_at
+      ? row.latest_updated_at.toISOString()
+      : null,
+    maxChallanNo: row?.max_challan_no ?? 0,
+  };
+}
+
+/**
+ * Peeks at what the next sequence number will likely be for display preview only
+ * (authoritative value is always assigned atomically inside INSERT).
+ */
+export async function getNextChallanNumberPreview(): Promise<number> {
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+  const { rows } = await pool.query<{
+    last_value: string;
+    is_called: boolean;
+  }>(`SELECT last_value::text, is_called FROM challan_no_seq`);
+
+  const row = rows[0];
+  if (!row) return 1;
+  const val = Number(row.last_value);
+  return row.is_called ? val + 1 : val;
+}
