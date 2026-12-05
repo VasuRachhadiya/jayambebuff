@@ -7,6 +7,7 @@ interface SyncSignature {
   count: number;
   latestUpdatedAt: string | null;
   maxChallanNo: number;
+  mode?: "postgres" | "blob" | "local";
 }
 
 export type SyncStatus = "realtime" | "live" | "syncing";
@@ -19,6 +20,7 @@ export function useRealtimeChallans(
   const lastSignatureRef = useRef<string>(
     `${initialSync.count}:${initialSync.latestUpdatedAt ?? ""}:${initialSync.maxChallanNo}`
   );
+  const pollIntervalMs = initialSync.mode === "blob" ? 45_000 : 3_000;
   const callbackRef = useRef(onRemoteChange);
   useEffect(() => {
     callbackRef.current = onRemoteChange;
@@ -85,7 +87,7 @@ export function useRealtimeChallans(
       }
     }
 
-    // 3. Lightweight cross-device sync check (works on any Postgres host)
+    // 3. Lightweight cross-device sync check
     const checkSync = async () => {
       if (!active || document.visibilityState === "hidden") return;
       try {
@@ -109,7 +111,7 @@ export function useRealtimeChallans(
       }
     };
 
-    const intervalId = window.setInterval(checkSync, 3000);
+    const intervalId = window.setInterval(checkSync, pollIntervalMs);
     const onFocusOrVisible = () => {
       if (document.visibilityState === "visible") {
         void checkSync();
@@ -128,7 +130,7 @@ export function useRealtimeChallans(
         supabaseClient.removeChannel(channel);
       }
     };
-  }, []);
+  }, [pollIntervalMs]);
 
   return { syncStatus, updateKnownSignature, broadcastLocalChange };
 }

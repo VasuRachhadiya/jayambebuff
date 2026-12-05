@@ -4,6 +4,12 @@ import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { getPool } from "@/lib/db/pool";
 import { ensureDatabaseInitialized } from "@/lib/db/init";
+import { hasPostgresConfig } from "@/lib/storage/backend";
+import {
+  getOrSeedAuthDoc,
+  mutateAuthDoc,
+  type StoredSession,
+} from "@/lib/storage/blob-store";
 import type { OwnerProfileDTO, SessionInfoDTO } from "@/lib/types";
 
 export const SESSION_COOKIE_NAME = "jab_session";
@@ -65,6 +71,16 @@ export async function authenticateCredentials(
   username: string,
   password: string
 ): Promise<{ id: string; username: string } | null> {
+  const trimmed = username.trim();
+
+  if (!hasPostgresConfig()) {
+    const doc = await getOrSeedAuthDoc();
+    if (doc.owner.username !== trimmed) return null;
+    const valid = await bcrypt.compare(password, doc.owner.passwordHash);
+    if (!valid) return null;
+    return { id: doc.owner.id, username: doc.owner.username };
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
   const { rows } = await pool.query<{
@@ -74,18 +90,13 @@ export async function authenticateCredentials(
   }>(
     `SELECT id, username, password_hash
      FROM owners
-     WHERE LOWER(username) = LOWER($1)
+     WHERE username = $1
      LIMIT 1`,
-    [username.trim()]
+    [trimmed]
   );
 
   const owner = rows[0];
   if (!owner) return null;
-
-  // Enforce exact case-sensitive username match after lookup or allow exact match
-  if (owner.username !== username.trim()) {
-    return null;
-  }
 
   const valid = await bcrypt.compare(password, owner.password_hash);
   if (!valid) return null;
@@ -97,14 +108,40 @@ export async function createOwnerSession(
   ownerId: string,
   userAgent: string | null
 ): Promise<{ rawSessionToken: string; csrfToken: string; sessionId: string }> {
-  await ensureDatabaseInitialized();
-  const pool = getPool();
   const sessionId = crypto.randomUUID();
   const rawSessionToken = crypto.randomBytes(32).toString("base64url");
   const tokenHash = hashToken(rawSessionToken);
   const csrfToken = crypto.randomBytes(24).toString("base64url");
   const deviceLabel = parseDeviceLabel(userAgent);
 
+  if (!hasPostgresConfig()) {
+    const now = new Date().toISOString();
+    await mutateAuthDoc((doc) => {
+      const nextSession: StoredSession = {
+        id: sessionId,
+        ownerId,
+        tokenHash,
+        userAgent: userAgent ?? "",
+        deviceLabel,
+        createdAt: now,
+        lastSeenAt: now,
+        revokedAt: null,
+      };
+      // Keep active sessions + prune old revoked sessions > 30 days
+      const activeSessions = doc.sessions.filter((s) => s.revokedAt === null);
+      return {
+        next: {
+          ...doc,
+          sessions: [nextSession, ...activeSessions].slice(0, 50),
+        },
+        result: true,
+      };
+    });
+    return { rawSessionToken, csrfToken, sessionId };
+  }
+
+  await ensureDatabaseInitialized();
+  const pool = getPool();
   await pool.query(
     `INSERT INTO sessions (id, owner_id, token_hash, user_agent, device_label)
      VALUES ($1, $2, $3, $4, $5)`,
@@ -161,12 +198,26 @@ export function clearSessionCookies(res: NextResponse): void {
 
 export async function getCurrentOwner(): Promise<AuthenticatedOwner | null> {
   try {
-    await ensureDatabaseInitialized();
     const cookieStore = await cookies();
     const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
     if (!rawToken) return null;
-
     const tokenHash = hashToken(rawToken);
+
+    if (!hasPostgresConfig()) {
+      const doc = await getOrSeedAuthDoc();
+      const session = doc.sessions.find(
+        (s) => s.tokenHash === tokenHash && s.revokedAt === null
+      );
+      if (!session || session.ownerId !== doc.owner.id) return null;
+
+      return {
+        ownerId: doc.owner.id,
+        username: doc.owner.username,
+        sessionId: session.id,
+      };
+    }
+
+    await ensureDatabaseInitialized();
     const pool = getPool();
     const { rows } = await pool.query<{
       session_id: string;
@@ -185,7 +236,6 @@ export async function getCurrentOwner(): Promise<AuthenticatedOwner | null> {
     const row = rows[0];
     if (!row) return null;
 
-    // Best-effort touch last_seen_at without blocking response
     pool
       .query(
         `UPDATE sessions
@@ -209,12 +259,29 @@ export async function revokeCurrentSession(): Promise<void> {
   const cookieStore = await cookies();
   const rawToken = cookieStore.get(SESSION_COOKIE_NAME)?.value;
   if (!rawToken) return;
+  const tokenHash = hashToken(rawToken);
+
+  if (!hasPostgresConfig()) {
+    const now = new Date().toISOString();
+    await mutateAuthDoc((doc) => ({
+      next: {
+        ...doc,
+        sessions: doc.sessions.map((s) =>
+          s.tokenHash === tokenHash && s.revokedAt === null
+            ? { ...s, revokedAt: now }
+            : s
+        ),
+      },
+      result: true,
+    }));
+    return;
+  }
 
   await ensureDatabaseInitialized();
   const pool = getPool();
   await pool.query(
     `UPDATE sessions SET revoked_at = NOW() WHERE token_hash = $1 AND revoked_at IS NULL`,
-    [hashToken(rawToken)]
+    [tokenHash]
   );
 }
 
@@ -222,6 +289,21 @@ export async function revokeOtherSessions(
   ownerId: string,
   currentSessionId: string
 ): Promise<number> {
+  if (!hasPostgresConfig()) {
+    const now = new Date().toISOString();
+    return mutateAuthDoc((doc) => {
+      let revoked = 0;
+      const sessions = doc.sessions.map((s) => {
+        if (s.ownerId === ownerId && s.id !== currentSessionId && s.revokedAt === null) {
+          revoked++;
+          return { ...s, revokedAt: now };
+        }
+        return s;
+      });
+      return { next: { ...doc, sessions }, result: revoked };
+    });
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
   const result = await pool.query(
@@ -237,6 +319,26 @@ export async function getOwnerProfile(
   ownerId: string,
   currentSessionId: string
 ): Promise<OwnerProfileDTO | null> {
+  if (!hasPostgresConfig()) {
+    const doc = await getOrSeedAuthDoc();
+    if (doc.owner.id !== ownerId) return null;
+    const activeSessions: SessionInfoDTO[] = doc.sessions
+      .filter((s) => s.revokedAt === null)
+      .map((s) => ({
+        id: s.id,
+        deviceLabel: s.deviceLabel || "Unknown Device",
+        userAgent: s.userAgent || "",
+        createdAt: s.createdAt,
+        lastSeenAt: s.lastSeenAt,
+        isCurrent: s.id === currentSessionId,
+      }));
+    return {
+      id: doc.owner.id,
+      username: doc.owner.username,
+      activeSessions,
+    };
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
 
@@ -283,6 +385,47 @@ export async function updateOwnerCredentials(params: {
   newUsername?: string;
   newPassword?: string;
 }): Promise<{ ok: true; username: string } | { ok: false; error: string }> {
+  if (!hasPostgresConfig()) {
+    return mutateAuthDoc<
+      { ok: true; username: string } | { ok: false; error: string }
+    >(async (doc) => {
+      if (doc.owner.id !== params.ownerId) {
+        return {
+          next: doc,
+          result: { ok: false as const, error: "Owner account not found." },
+        };
+      }
+      const valid = await bcrypt.compare(
+        params.currentPassword,
+        doc.owner.passwordHash
+      );
+      if (!valid) {
+        return {
+          next: doc,
+          result: { ok: false as const, error: "Current password is incorrect." },
+        };
+      }
+
+      const nextUsername = params.newUsername ?? doc.owner.username;
+      const nextPasswordHash = params.newPassword
+        ? await bcrypt.hash(params.newPassword, 12)
+        : doc.owner.passwordHash;
+
+      return {
+        next: {
+          ...doc,
+          owner: {
+            ...doc.owner,
+            username: nextUsername,
+            passwordHash: nextPasswordHash,
+            updatedAt: new Date().toISOString(),
+          },
+        },
+        result: { ok: true as const, username: nextUsername },
+      };
+    });
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
   const { rows } = await pool.query<{

@@ -1,6 +1,12 @@
 import crypto from "crypto";
 import { getPool } from "./pool";
 import { ensureDatabaseInitialized } from "./init";
+import { hasPostgresConfig } from "@/lib/storage/backend";
+import {
+  getChallansBlobSyncMeta,
+  getOrSeedChallansDoc,
+  mutateChallansDoc,
+} from "@/lib/storage/blob-store";
 import type {
   ChallanDTO,
   ChallanItemDTO,
@@ -85,6 +91,25 @@ export async function listChallans(filters?: {
   search?: string;
   date?: string;
 }): Promise<ChallanDTO[]> {
+  if (!hasPostgresConfig()) {
+    const doc = await getOrSeedChallansDoc();
+    const search = filters?.search?.trim().toLowerCase() ?? "";
+    const date = filters?.date?.trim() ?? "";
+
+    return [...doc.challans]
+      .filter((c) => {
+        if (date && c.challanDate !== date) return false;
+        if (!search) return true;
+        return (
+          String(c.challanNo).includes(search) ||
+          c.partyName.toLowerCase().includes(search) ||
+          c.partyChallanNo.toLowerCase().includes(search) ||
+          c.vehicleNumber.toLowerCase().includes(search)
+        );
+      })
+      .sort((a, b) => b.challanNo - a.challanNo);
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
 
@@ -139,6 +164,11 @@ export async function listChallans(filters?: {
 }
 
 export async function getChallanById(id: string): Promise<ChallanDTO | null> {
+  if (!hasPostgresConfig()) {
+    const doc = await getOrSeedChallansDoc();
+    return doc.challans.find((c) => c.id === id) ?? null;
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
   const challanRes = await pool.query<RawChallanRow>(
@@ -172,18 +202,54 @@ export interface CreateChallanPayload {
 export async function createChallan(
   payload: CreateChallanPayload
 ): Promise<ChallanDTO> {
-  await ensureDatabaseInitialized();
-  const pool = getPool();
-  const client = await pool.connect();
-
   const challanId = crypto.randomUUID();
   const challanDate = formatChallanDateIST();
   const totalQuantity = payload.items.reduce((sum, i) => sum + i.quantity, 0);
 
+  if (!hasPostgresConfig()) {
+    const now = new Date().toISOString();
+    return mutateChallansDoc((doc) => {
+      const assignedNo = doc.nextChallanNo;
+      const newChallan: ChallanDTO = {
+        id: challanId,
+        challanNo: assignedNo,
+        challanDate,
+        partyName: payload.partyName,
+        partyAddress: payload.partyAddress,
+        vehicleNumber: payload.vehicleNumber,
+        partyChallanNo: payload.partyChallanNo,
+        totalQuantity,
+        driveFileId: null,
+        driveSyncedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        items: payload.items.map((item, idx) => ({
+          id: crypto.randomUUID(),
+          rowIndex: idx + 1,
+          itemName: item.itemName,
+          itemDescription: item.itemDescription,
+          pcNo: `R-${item.pcDigits}`,
+          quantity: item.quantity,
+        })),
+      };
+
+      return {
+        next: {
+          nextChallanNo: assignedNo + 1,
+          challans: [newChallan, ...doc.challans],
+        },
+        result: newChallan,
+      };
+    });
+  }
+
+  await ensureDatabaseInitialized();
+  const pool = getPool();
+  const client = await pool.connect();
+
   try {
     await client.query("BEGIN");
 
-    // Atomic sequence allocation via DEFAULT nextval('challan_no_seq')
     const insertRes = await client.query<RawChallanRow>(
       `INSERT INTO challans (
         id, challan_no, challan_date, party_name, party_address,
@@ -246,16 +312,53 @@ export async function updateChallan(
   id: string,
   payload: UpdateChallanPayload
 ): Promise<ChallanDTO | null> {
+  const totalQuantity = payload.items.reduce((sum, i) => sum + i.quantity, 0);
+
+  if (!hasPostgresConfig()) {
+    const now = new Date().toISOString();
+    return mutateChallansDoc((doc) => {
+      const idx = doc.challans.findIndex((c) => c.id === id);
+      if (idx === -1) {
+        return { next: doc, result: null };
+      }
+
+      const existing = doc.challans[idx];
+      const updated: ChallanDTO = {
+        ...existing,
+        // challanNo is strictly locked
+        challanDate: payload.challanDate ?? existing.challanDate,
+        partyName: payload.partyName,
+        partyAddress: payload.partyAddress,
+        vehicleNumber: payload.vehicleNumber,
+        partyChallanNo: payload.partyChallanNo,
+        totalQuantity,
+        updatedAt: now,
+        items: payload.items.map((item, i) => ({
+          id: crypto.randomUUID(),
+          rowIndex: i + 1,
+          itemName: item.itemName,
+          itemDescription: item.itemDescription,
+          pcNo: `R-${item.pcDigits}`,
+          quantity: item.quantity,
+        })),
+      };
+
+      const nextList = [...doc.challans];
+      nextList[idx] = updated;
+      return {
+        next: { ...doc, challans: nextList },
+        result: updated,
+      };
+    });
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
   const client = await pool.connect();
 
-  const totalQuantity = payload.items.reduce((sum, i) => sum + i.quantity, 0);
-
   try {
     await client.query("BEGIN");
 
-    // Lock existing row; challan_no is NEVER modified
     const existingRes = await client.query<RawChallanRow>(
       `SELECT * FROM challans WHERE id = $1 FOR UPDATE`,
       [id]
@@ -327,14 +430,50 @@ export async function updateChallan(
 }
 
 export async function deleteChallan(id: string): Promise<boolean> {
+  if (!hasPostgresConfig()) {
+    return mutateChallansDoc((doc) => {
+      const filtered = doc.challans.filter((c) => c.id !== id);
+      if (filtered.length === doc.challans.length) {
+        return { next: doc, result: false };
+      }
+      // nextChallanNo is NEVER decremented
+      return {
+        next: { ...doc, challans: filtered },
+        result: true,
+      };
+    });
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
-  // Note: deleting never resets challan_no_seq, guaranteeing challan_no is never repeated.
   const res = await pool.query(`DELETE FROM challans WHERE id = $1`, [id]);
   return (res.rowCount ?? 0) > 0;
 }
 
 export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
+  if (!hasPostgresConfig()) {
+    const doc = await getOrSeedChallansDoc();
+    const sorted = [...doc.challans].sort((a, b) => b.challanNo - a.challanNo);
+    const seenParties = new Set<string>();
+    const parties: PartySuggestion[] = [];
+    const seenVehicles = new Set<string>();
+    const vehicles: string[] = [];
+
+    for (const c of sorted) {
+      const pk = c.partyName.trim().toLowerCase();
+      if (pk && !seenParties.has(pk) && parties.length < 50) {
+        seenParties.add(pk);
+        parties.push({ partyName: c.partyName, partyAddress: c.partyAddress });
+      }
+      const vk = c.vehicleNumber.trim().toLowerCase();
+      if (vk && !seenVehicles.has(vk) && vehicles.length < 50) {
+        seenVehicles.add(vk);
+        vehicles.push(c.vehicleNumber);
+      }
+    }
+    return { parties, vehicles };
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
 
@@ -369,15 +508,20 @@ export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
   return { parties, vehicles };
 }
 
-/**
- * Lightweight sync signature for real-time cross-device updates when
- * Supabase Realtime WebSockets are not configured.
- */
 export async function getChallansSyncVersion(): Promise<{
   count: number;
   latestUpdatedAt: string | null;
   maxChallanNo: number;
+  mode?: "postgres" | "blob" | "local";
 }> {
+  if (!hasPostgresConfig()) {
+    const meta = await getChallansBlobSyncMeta();
+    return {
+      ...meta,
+      mode: process.env.BLOB_READ_WRITE_TOKEN ? "blob" : "local",
+    };
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
   const { rows } = await pool.query<{
@@ -399,14 +543,16 @@ export async function getChallansSyncVersion(): Promise<{
       ? row.latest_updated_at.toISOString()
       : null,
     maxChallanNo: row?.max_challan_no ?? 0,
+    mode: "postgres",
   };
 }
 
-/**
- * Peeks at what the next sequence number will likely be for display preview only
- * (authoritative value is always assigned atomically inside INSERT).
- */
 export async function getNextChallanNumberPreview(): Promise<number> {
+  if (!hasPostgresConfig()) {
+    const doc = await getOrSeedChallansDoc();
+    return doc.nextChallanNo;
+  }
+
   await ensureDatabaseInitialized();
   const pool = getPool();
   const { rows } = await pool.query<{
