@@ -60,6 +60,35 @@ function makeEmptyItem(): ItemDraft {
   };
 }
 
+function stripOuterParens(val: string): string {
+  return val.trim().replace(/^\(+|\)+$/g, "").trim();
+}
+
+function formatWithParens(val: string): string {
+  const inner = stripOuterParens(val);
+  return inner.length > 0 ? `(${inner})` : "";
+}
+
+function setUppercaseInput(
+  e: React.ChangeEvent<HTMLInputElement>,
+  setter: (val: string) => void
+) {
+  const input = e.currentTarget;
+  const start = input.selectionStart;
+  const end = input.selectionEnd;
+  const upper = input.value.toUpperCase();
+  setter(upper);
+  if (start !== null && end !== null) {
+    requestAnimationFrame(() => {
+      try {
+        input.setSelectionRange(start, end);
+      } catch {
+        // ignore selection errors
+      }
+    });
+  }
+}
+
 export function ChallanFormModal({
   mode,
   initialChallan,
@@ -72,16 +101,16 @@ export function ChallanFormModal({
   const isEdit = mode === "edit" && Boolean(initialChallan);
 
   const [partyName, setPartyName] = useState(
-    initialChallan?.partyName ?? ""
+    (initialChallan?.partyName ?? "").toUpperCase()
   );
   const [partyAddress, setPartyAddress] = useState(
     initialChallan?.partyAddress ?? ""
   );
   const [vehicleNumber, setVehicleNumber] = useState(
-    initialChallan?.vehicleNumber ?? ""
+    (initialChallan?.vehicleNumber ?? "").toUpperCase()
   );
   const [partyChallanNo, setPartyChallanNo] = useState(
-    initialChallan?.partyChallanNo ?? ""
+    (initialChallan?.partyChallanNo ?? "").toUpperCase()
   );
   const [challanDate, setChallanDate] = useState(
     initialChallan?.challanDate ?? getTodayISTFormatted()
@@ -94,7 +123,7 @@ export function ChallanFormModal({
         .map((item) => ({
           key: item.id,
           itemName: item.itemName,
-          itemDescription: item.itemDescription,
+          itemDescription: stripOuterParens(item.itemDescription),
           pcDigits: item.pcNo.replace(/^R-/i, ""),
           quantity: String(item.quantity),
         }));
@@ -153,7 +182,7 @@ export function ChallanFormModal({
         id: item.key,
         rowIndex: idx + 1,
         itemName: item.itemName || "Item Name",
-        itemDescription: item.itemDescription,
+        itemDescription: formatWithParens(item.itemDescription),
         pcNo: `R-${item.pcDigits || "0000"}`,
         quantity: Number.parseInt(item.quantity, 10) || 0,
       })),
@@ -172,7 +201,7 @@ export function ChallanFormModal({
   );
 
   const handleSelectParty = (party: PartySuggestion) => {
-    setPartyName(party.partyName);
+    setPartyName(party.partyName.toUpperCase());
     setPartyAddress(party.partyAddress);
     setShowPartyMenu(false);
   };
@@ -187,6 +216,9 @@ export function ChallanFormModal({
         if (row.key !== key) return row;
         if (field === "pcDigits" || field === "quantity") {
           return { ...row, [field]: value.replace(/\D/g, "") };
+        }
+        if (field === "itemDescription") {
+          return { ...row, itemDescription: value.replace(/^\(+|\)+$/g, "") };
         }
         return { ...row, [field]: value };
       })
@@ -248,13 +280,13 @@ export function ChallanFormModal({
     setSaving(true);
     try {
       const payload = {
-        partyName: partyName.trim(),
+        partyName: partyName.trim().toUpperCase(),
         partyAddress: partyAddress.trim(),
-        vehicleNumber: vehicleNumber.trim(),
-        partyChallanNo: partyChallanNo.trim(),
+        vehicleNumber: vehicleNumber.trim().toUpperCase(),
+        partyChallanNo: partyChallanNo.trim().toUpperCase(),
         items: items.map((row) => ({
           itemName: row.itemName.trim(),
-          itemDescription: row.itemDescription.trim(),
+          itemDescription: formatWithParens(row.itemDescription),
           pcDigits: row.pcDigits,
           quantity: Number.parseInt(row.quantity, 10),
         })),
@@ -406,10 +438,10 @@ export function ChallanFormModal({
                   id="party-challan-no"
                   type="text"
                   value={partyChallanNo}
-                  onChange={(e) => setPartyChallanNo(e.target.value)}
-                  placeholder="e.g. JW/403"
+                  onChange={(e) => setUppercaseInput(e, setPartyChallanNo)}
+                  placeholder="e.g. AS/123"
                   required
-                  className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
+                  className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm uppercase text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
                 />
               </div>
             </div>
@@ -445,10 +477,10 @@ export function ChallanFormModal({
                       if (suggestions.parties.length > 0) setShowPartyMenu(true);
                     }}
                     onBlur={() => setTimeout(() => setShowPartyMenu(false), 180)}
-                    onChange={(e) => setPartyName(e.target.value)}
+                    onChange={(e) => setUppercaseInput(e, setPartyName)}
                     placeholder="e.g. AKSHAR ENGINEERS"
                     required
-                    className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2.5 text-sm font-semibold text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
+                    className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2.5 text-sm font-semibold uppercase text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
                   />
 
                   {showPartyMenu && filteredParties.length > 0 && (
@@ -523,10 +555,10 @@ export function ChallanFormModal({
                       setShowVehicleMenu(true);
                   }}
                   onBlur={() => setTimeout(() => setShowVehicleMenu(false), 180)}
-                  onChange={(e) => setVehicleNumber(e.target.value)}
-                  placeholder="e.g. GJ03CT6899 or Tempo / By Hand"
+                  onChange={(e) => setUppercaseInput(e, setVehicleNumber)}
+                  placeholder="e.g. GJ36P1252 or TEMPO"
                   required
-                  className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2.5 text-sm text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
+                  className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2.5 text-sm uppercase text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
                 />
                 <p className="mt-1.5 text-xs text-stone-500 dark:text-zinc-400">
                   Accepts any vehicle registration format or transport note.
@@ -540,7 +572,7 @@ export function ChallanFormModal({
                         type="button"
                         onMouseDown={(e) => {
                           e.preventDefault();
-                          setVehicleNumber(v);
+                          setVehicleNumber(v.toUpperCase());
                           setShowVehicleMenu(false);
                         }}
                         className="w-full text-left px-3.5 py-2 text-sm text-stone-900 dark:text-zinc-100 hover:bg-stone-100 dark:hover:bg-zinc-800 border-b last:border-b-0 border-stone-100 dark:border-zinc-800 cursor-pointer"
@@ -607,19 +639,27 @@ export function ChallanFormModal({
                           <label className="block text-xs font-medium text-stone-500 dark:text-zinc-400 mb-1">
                             Sub-description — Line 2 (Optional)
                           </label>
-                          <input
-                            type="text"
-                            value={row.itemDescription}
-                            onChange={(e) =>
-                              updateItem(
-                                row.key,
-                                "itemDescription",
-                                e.target.value
+                          <div className="flex items-stretch rounded-lg border border-stone-200 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-900 focus-within:border-[#4C1E0D]">
+                            <span className="inline-flex items-center px-2.5 bg-stone-100 dark:bg-zinc-800 border-r border-stone-200 dark:border-zinc-700 text-sm font-bold text-stone-600 dark:text-zinc-300 select-none">
+                              (
+                            </span>
+                            <input
+                              type="text"
+                              value={row.itemDescription}
+                              onChange={(e) =>
+                                updateItem(
+                                  row.key,
+                                  "itemDescription",
+                                  e.target.value
+                                )
+                              }
+                              placeholder="18Plats,2Buckets — leave empty if none"
+                              className="w-full px-2.5 py-1.5 text-sm text-stone-800 dark:text-zinc-200 bg-transparent focus:outline-none"
+                            />
+                            <span className="inline-flex items-center px-2.5 bg-stone-100 dark:bg-zinc-800 border-l border-stone-200 dark:border-zinc-700 text-sm font-bold text-stone-600 dark:text-zinc-300 select-none">
                               )
-                            }
-                            placeholder="e.g. (18Plats,2Buckets) — leave empty if none"
-                            className="w-full rounded-lg border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-sm text-stone-800 dark:text-zinc-200 focus:border-[#4C1E0D] focus:outline-none"
-                          />
+                            </span>
+                          </div>
                         </div>
                       </div>
 

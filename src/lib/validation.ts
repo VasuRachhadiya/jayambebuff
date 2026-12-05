@@ -77,6 +77,16 @@ export function extractPcDigits(raw: string): string {
   return withoutPrefix;
 }
 
+/**
+ * Ensures optional Line 2 item descriptions are wrapped in a single pair of parentheses
+ * when non-empty (e.g. "18Plats,2Buckets" -> "(18Plats,2Buckets)"), and "" when empty.
+ */
+export function formatParenthesizedDescription(raw: string): string {
+  const cleaned = sanitizeText(raw, false);
+  const inner = cleaned.replace(/^\(+|\)+$/g, "").trim();
+  return inner.length > 0 ? `(${inner})` : "";
+}
+
 export const challanItemInputSchema = z.object({
   itemName: z
     .string()
@@ -87,7 +97,7 @@ export const challanItemInputSchema = z.object({
     .string()
     .optional()
     .default("")
-    .transform((v) => sanitizeText(v, false))
+    .transform((v) => formatParenthesizedDescription(v))
     .refine((v) => v.length <= 250, "Description is too long."),
   pcDigits: z
     .string()
@@ -106,7 +116,7 @@ export const challanItemInputSchema = z.object({
 export const createChallanSchema = z.object({
   partyName: z
     .string()
-    .transform((v) => sanitizeText(v, false))
+    .transform((v) => sanitizeText(v, false).toUpperCase())
     .refine((v) => v.length >= 1, "Party name is required.")
     .refine((v) => v.length <= 200, "Party name is too long."),
   partyAddress: z
@@ -116,12 +126,12 @@ export const createChallanSchema = z.object({
     .refine((v) => v.length <= 800, "Party address is too long."),
   vehicleNumber: z
     .string()
-    .transform((v) => sanitizeText(v, false))
+    .transform((v) => sanitizeText(v, false).toUpperCase())
     .refine((v) => v.length >= 1, "Vehicle number / details are required.")
     .refine((v) => v.length <= 120, "Vehicle number / details too long."),
   partyChallanNo: z
     .string()
-    .transform((v) => sanitizeText(v, false))
+    .transform((v) => sanitizeText(v, false).toUpperCase())
     .refine((v) => v.length >= 1, "Party Challan no. is required.")
     .refine((v) => v.length <= 120, "Party Challan no. is too long."),
   items: z
