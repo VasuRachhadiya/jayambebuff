@@ -258,7 +258,7 @@ export function ChallanFormModal({
     for (let i = 0; i < items.length; i++) {
       const row = items[i];
       if (!row.itemName.trim()) {
-        setError(`Row #${i + 1}: Item Name (Line 1) is required.`);
+        setError(`Row #${i + 1}: Item Name is required.`);
         return;
       }
       if (!/^\d+$/.test(row.pcDigits)) {
@@ -333,6 +333,12 @@ export function ChallanFormModal({
     }
   };
 
+  const blockNonDigitKeys = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (["e", "E", "+", "-", "."].includes(e.key)) {
+      e.preventDefault();
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto">
       <div className="relative w-full max-w-5xl rounded-2xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 shadow-2xl my-4 max-h-[94vh] flex flex-col overflow-hidden">
@@ -344,18 +350,12 @@ export function ChallanFormModal({
                 ? `Edit Delivery Challan #${initialChallan?.challanNo}`
                 : "Create Delivery Challan"}
             </h2>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-medium text-amber-100">
-              <Lock className="h-3 w-3" />
-              {isEdit
-                ? `Challan No. ${initialChallan?.challanNo} (Locked)`
-                : `Next Challan No. ~ ${nextChallanNoPreview} (Auto)`}
-            </span>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => setShowLivePreview((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 px-3 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1.5 rounded-lg bg-white/15 hover:bg-white/25 px-3 py-1.5 text-xs font-semibold text-white transition-colors cursor-pointer"
             >
               <Eye className="h-3.5 w-3.5" />
               {showLivePreview ? "Back to Form" : "Live Paper Preview"}
@@ -373,7 +373,7 @@ export function ChallanFormModal({
 
         {/* Body */}
         {showLivePreview ? (
-          <div className="flex-1 overflow-y-auto bg-stone-200 dark:bg-zinc-950 p-4 sm:p-6">
+          <div className="hidden md:block flex-1 overflow-y-auto bg-stone-200 dark:bg-zinc-950 p-4 sm:p-6">
             <ChallanPaperPreview challan={previewChallan} />
           </div>
         ) : (
@@ -400,8 +400,8 @@ export function ChallanFormModal({
                 <div className="flex items-center gap-2 rounded-lg border border-stone-200 dark:border-zinc-800 bg-stone-100 dark:bg-zinc-900 px-3 py-2 text-sm font-semibold text-stone-600 dark:text-zinc-300">
                   <Lock className="h-3.5 w-3.5 text-stone-400" />
                   {isEdit
-                    ? `Challan No. ${initialChallan?.challanNo}`
-                    : `Auto-assigned (${nextChallanNoPreview})`}
+                    ? initialChallan?.challanNo
+                    : nextChallanNoPreview}
                 </div>
               </div>
 
@@ -410,7 +410,7 @@ export function ChallanFormModal({
                   htmlFor="challan-date"
                   className="block text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400 mb-1.5"
                 >
-                  Date (DD-MM-YYYY)
+                  Date
                 </label>
                 <input
                   id="challan-date"
@@ -418,7 +418,7 @@ export function ChallanFormModal({
                   value={challanDate}
                   onChange={(e) => setChallanDate(e.target.value)}
                   readOnly={!isEdit}
-                  placeholder="DD-MM-YYYY"
+                  placeholder="Date"
                   className={`w-full rounded-lg border px-3 py-2 text-sm ${
                     isEdit
                       ? "border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] focus:outline-none"
@@ -439,7 +439,7 @@ export function ChallanFormModal({
                   type="text"
                   value={partyChallanNo}
                   onChange={(e) => setUppercaseInput(e, setPartyChallanNo)}
-                  placeholder="e.g. AS/123"
+                  placeholder="Party Challan no."
                   required
                   className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm uppercase text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
                 />
@@ -457,7 +457,7 @@ export function ChallanFormModal({
                       className="text-sm font-semibold text-stone-800 dark:text-zinc-200 flex items-center gap-1.5"
                     >
                       <Building2 className="h-4 w-4 text-[#4C1E0D] dark:text-amber-400" />
-                      Delivery Challan for — Party Name *
+                      Party Name *
                     </label>
                     {suggestions.parties.length > 0 && (
                       <button
@@ -478,7 +478,7 @@ export function ChallanFormModal({
                     }}
                     onBlur={() => setTimeout(() => setShowPartyMenu(false), 180)}
                     onChange={(e) => setUppercaseInput(e, setPartyName)}
-                    placeholder="e.g. AKSHAR ENGINEERS"
+                    placeholder="Party Name"
                     required
                     className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2.5 text-sm font-semibold uppercase text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
                   />
@@ -519,7 +519,7 @@ export function ChallanFormModal({
                     rows={3}
                     value={partyAddress}
                     onChange={(e) => setPartyAddress(e.target.value)}
-                    placeholder="Plot No. 2 & 3, Survey No. : 374 P/2 , Shreenathji Ind. Zone, Rajkot-Gondal Highway, Ribda-360311,Dist:Rajkot."
+                    placeholder="Party Address"
                     required
                     className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2 text-sm text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
                   />
@@ -534,7 +534,7 @@ export function ChallanFormModal({
                     className="text-sm font-semibold text-stone-800 dark:text-zinc-200 flex items-center gap-1.5"
                   >
                     <Truck className="h-4 w-4 text-[#4C1E0D] dark:text-amber-400" />
-                    Vehicle Number / Transport *
+                    Vehicle Number *
                   </label>
                   {suggestions.vehicles.length > 0 && (
                     <button
@@ -556,13 +556,10 @@ export function ChallanFormModal({
                   }}
                   onBlur={() => setTimeout(() => setShowVehicleMenu(false), 180)}
                   onChange={(e) => setUppercaseInput(e, setVehicleNumber)}
-                  placeholder="e.g. GJ36P1252 or TEMPO"
+                  placeholder="Vehicle Number"
                   required
                   className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2.5 text-sm uppercase text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
                 />
-                <p className="mt-1.5 text-xs text-stone-500 dark:text-zinc-400">
-                  Accepts any vehicle registration format or transport note.
-                </p>
 
                 {showVehicleMenu && filteredVehicles.length > 0 && (
                   <div className="absolute z-20 mt-1 w-full rounded-xl border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg max-h-48 overflow-y-auto">
@@ -618,11 +615,11 @@ export function ChallanFormModal({
                         </span>
                       </div>
 
-                      {/* Item Name (2 inputs: Line 1 Required, Line 2 Optional) */}
+                      {/* Item Name (2 inputs) */}
                       <div className="sm:col-span-5 space-y-2">
                         <div>
                           <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
-                            Item Name — Line 1 (Required) *
+                            Item Name *
                           </label>
                           <input
                             type="text"
@@ -630,14 +627,14 @@ export function ChallanFormModal({
                             onChange={(e) =>
                               updateItem(row.key, "itemName", e.target.value)
                             }
-                            placeholder="e.g. 50mm Solid Ball"
+                            placeholder="Item Name"
                             required
                             className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm font-semibold text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] focus:outline-none"
                           />
                         </div>
                         <div>
                           <label className="block text-xs font-medium text-stone-500 dark:text-zinc-400 mb-1">
-                            Sub-description — Line 2 (Optional)
+                            Sub-description
                           </label>
                           <div className="flex items-stretch rounded-lg border border-stone-200 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-900 focus-within:border-[#4C1E0D]">
                             <span className="inline-flex items-center px-2.5 bg-stone-100 dark:bg-zinc-800 border-r border-stone-200 dark:border-zinc-700 text-sm font-bold text-stone-600 dark:text-zinc-300 select-none">
@@ -653,7 +650,7 @@ export function ChallanFormModal({
                                   e.target.value
                                 )
                               }
-                              placeholder="18Plats,2Buckets — leave empty if none"
+                              placeholder="Sub-description"
                               className="w-full px-2.5 py-1.5 text-sm text-stone-800 dark:text-zinc-200 bg-transparent focus:outline-none"
                             />
                             <span className="inline-flex items-center px-2.5 bg-stone-100 dark:bg-zinc-800 border-l border-stone-200 dark:border-zinc-700 text-sm font-bold text-stone-600 dark:text-zinc-300 select-none">
@@ -666,43 +663,47 @@ export function ChallanFormModal({
                       {/* PC NO. with fixed non-editable R- prefix */}
                       <div className="sm:col-span-3">
                         <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
-                          PC NO. (Numbers only) *
+                          PC NO. *
                         </label>
                         <div className="flex items-stretch rounded-lg border border-stone-300 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-900 focus-within:border-[#4C1E0D]">
                           <span className="inline-flex items-center px-2.5 bg-stone-100 dark:bg-zinc-800 border-r border-stone-300 dark:border-zinc-700 text-sm font-bold text-stone-700 dark:text-zinc-200 select-none">
                             R-
                           </span>
                           <input
-                            type="text"
+                            type="number"
                             inputMode="numeric"
-                            pattern="[0-9]*"
+                            min={0}
+                            step={1}
+                            onKeyDown={blockNonDigitKeys}
                             value={row.pcDigits}
                             onChange={(e) =>
                               updateItem(row.key, "pcDigits", e.target.value)
                             }
-                            placeholder="2274"
+                            placeholder="PC NO."
                             required
-                            className="w-full px-3 py-2 text-sm text-stone-900 dark:text-zinc-100 bg-transparent focus:outline-none"
+                            className="w-full px-3 py-2 text-sm text-stone-900 dark:text-zinc-100 bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </div>
                       </div>
 
-                      {/* Quantity (Numbers only) */}
+                      {/* Quantity */}
                       <div className="sm:col-span-2">
                         <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
                           Quantity *
                         </label>
                         <input
-                          type="text"
+                          type="number"
                           inputMode="numeric"
-                          pattern="[0-9]*"
+                          min={1}
+                          step={1}
+                          onKeyDown={blockNonDigitKeys}
                           value={row.quantity}
                           onChange={(e) =>
                             updateItem(row.key, "quantity", e.target.value)
                           }
-                          placeholder="231"
+                          placeholder="Quantity"
                           required
-                          className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-right font-semibold text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] focus:outline-none"
+                          className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-right font-semibold text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                         />
                       </div>
 
@@ -744,8 +745,7 @@ export function ChallanFormModal({
                 {confirmDelete ? (
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-red-600 dark:text-red-400 font-medium">
-                      Delete Challan #{initialChallan?.challanNo}? (Number will
-                      never be reused)
+                      Delete Challan #{initialChallan?.challanNo}?
                     </span>
                     <button
                       type="button"

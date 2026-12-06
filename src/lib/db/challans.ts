@@ -199,6 +199,13 @@ export interface CreateChallanPayload {
   }>;
 }
 
+function getNextAvailableChallanNo(challans: ChallanDTO[]): number {
+  const used = new Set(challans.map((c) => c.challanNo));
+  let n = 1;
+  while (used.has(n)) n++;
+  return n;
+}
+
 export async function createChallan(
   payload: CreateChallanPayload
 ): Promise<ChallanDTO> {
@@ -209,7 +216,7 @@ export async function createChallan(
   if (!hasPostgresConfig()) {
     const now = new Date().toISOString();
     return mutateChallansDoc((doc) => {
-      const assignedNo = doc.nextChallanNo;
+      const assignedNo = getNextAvailableChallanNo(doc.challans);
       const newChallan: ChallanDTO = {
         id: challanId,
         challanNo: assignedNo,
@@ -233,10 +240,11 @@ export async function createChallan(
         })),
       };
 
+      const nextList = [newChallan, ...doc.challans];
       return {
         next: {
-          nextChallanNo: assignedNo + 1,
-          challans: [newChallan, ...doc.challans],
+          nextChallanNo: getNextAvailableChallanNo(nextList),
+          challans: nextList,
         },
         result: newChallan,
       };
@@ -249,16 +257,27 @@ export async function createChallan(
 
   try {
     await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(948271)");
+
+    const nextRes = await client.query<{ next_no: number }>(`
+      SELECT n AS next_no
+      FROM generate_series(1, COALESCE((SELECT MAX(challan_no) FROM challans), 0) + 1) AS n
+      WHERE NOT EXISTS (SELECT 1 FROM challans c WHERE c.challan_no = n)
+      ORDER BY n ASC
+      LIMIT 1
+    `);
+    const nextNo = Number(nextRes.rows[0]?.next_no ?? 1);
 
     const insertRes = await client.query<RawChallanRow>(
       `INSERT INTO challans (
         id, challan_no, challan_date, party_name, party_address,
         vehicle_number, party_challan_no, total_quantity
       )
-      VALUES ($1, nextval('challan_no_seq'), $2, $3, $4, $5, $6, $7)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       RETURNING *`,
       [
         challanId,
+        nextNo,
         challanDate,
         payload.partyName,
         payload.partyAddress,
@@ -436,9 +455,11 @@ export async function deleteChallan(id: string): Promise<boolean> {
       if (filtered.length === doc.challans.length) {
         return { next: doc, result: false };
       }
-      // nextChallanNo is NEVER decremented
       return {
-        next: { ...doc, challans: filtered },
+        next: {
+          nextChallanNo: getNextAvailableChallanNo(filtered),
+          challans: filtered,
+        },
         result: true,
       };
     });
@@ -447,7 +468,17 @@ export async function deleteChallan(id: string): Promise<boolean> {
   await ensureDatabaseInitialized();
   const pool = getPool();
   const res = await pool.query(`DELETE FROM challans WHERE id = $1`, [id]);
-  return (res.rowCount ?? 0) > 0;
+  const deleted = (res.rowCount ?? 0) > 0;
+  if (deleted) {
+    await pool.query(`
+      SELECT setval(
+        'challan_no_seq',
+        GREATEST(COALESCE((SELECT MAX(challan_no) FROM challans), 0), 1),
+        EXISTS(SELECT 1 FROM challans)
+      )
+    `);
+  }
+  return deleted;
 }
 
 export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
@@ -550,18 +581,17 @@ export async function getChallansSyncVersion(): Promise<{
 export async function getNextChallanNumberPreview(): Promise<number> {
   if (!hasPostgresConfig()) {
     const doc = await getOrSeedChallansDoc();
-    return doc.nextChallanNo;
+    return getNextAvailableChallanNo(doc.challans);
   }
 
   await ensureDatabaseInitialized();
   const pool = getPool();
-  const { rows } = await pool.query<{
-    last_value: string;
-    is_called: boolean;
-  }>(`SELECT last_value::text, is_called FROM challan_no_seq`);
-
-  const row = rows[0];
-  if (!row) return 1;
-  const val = Number(row.last_value);
-  return row.is_called ? val + 1 : val;
+  const { rows } = await pool.query<{ next_no: number }>(`
+    SELECT n AS next_no
+    FROM generate_series(1, COALESCE((SELECT MAX(challan_no) FROM challans), 0) + 1) AS n
+    WHERE NOT EXISTS (SELECT 1 FROM challans c WHERE c.challan_no = n)
+    ORDER BY n ASC
+    LIMIT 1
+  `);
+  return Number(rows[0]?.next_no ?? 1);
 }
