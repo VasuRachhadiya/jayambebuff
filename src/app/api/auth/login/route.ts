@@ -41,6 +41,7 @@ export async function POST(req: NextRequest) {
     const userAgent = req.headers.get("user-agent");
     const { rawSessionToken, csrfToken } = await createOwnerSession(
       owner.id,
+      owner.username,
       userAgent
     );
 
@@ -48,12 +49,12 @@ export async function POST(req: NextRequest) {
       ok: true,
       owner: { id: owner.id, username: owner.username },
     });
-    attachSessionCookies(res, rawSessionToken, csrfToken);
+    attachSessionCookies(res, rawSessionToken, csrfToken, req);
     return res;
   } catch (err) {
     console.error("Login error:", err);
     return NextResponse.json(
-      { error: "Unable to sign in right now. Please check database connectivity." },
+      { error: "Unable to sign in right now. Please try again." },
       { status: 500 }
     );
   }

@@ -7,7 +7,7 @@ interface SyncSignature {
   count: number;
   latestUpdatedAt: string | null;
   maxChallanNo: number;
-  mode?: "postgres" | "blob" | "local";
+  mode?: "postgres" | "blob" | "memory";
 }
 
 export type SyncStatus = "realtime" | "live" | "syncing";

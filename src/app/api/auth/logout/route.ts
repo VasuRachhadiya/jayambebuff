@@ -18,6 +18,6 @@ export async function POST(req: NextRequest) {
   }
 
   const res = NextResponse.json({ ok: true });
-  clearSessionCookies(res);
+  clearSessionCookies(res, req);
   return res;
 }

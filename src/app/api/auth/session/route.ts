@@ -14,10 +14,12 @@ export async function GET(req: NextRequest) {
   });
 
   if (!req.cookies.get(CSRF_COOKIE_NAME)?.value) {
+    const proto = req.headers.get("x-forwarded-proto") ?? req.nextUrl.protocol;
+    const isHttps = proto.replace(":", "").toLowerCase() === "https";
     res.cookies.set(CSRF_COOKIE_NAME, crypto.randomBytes(24).toString("base64url"), {
       httpOnly: false,
       sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
+      secure: isHttps,
       path: "/",
       maxAge: 60 * 60 * 24 * 365 * 10,
     });

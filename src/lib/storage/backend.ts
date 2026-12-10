@@ -1,4 +1,4 @@
-export type StorageBackendKind = "postgres" | "blob" | "local";
+export type StorageBackendKind = "postgres" | "blob" | "memory";
 
 export function hasPostgresConfig(): boolean {
   return Boolean(
@@ -19,5 +19,5 @@ export function hasBlobConfig(): boolean {
 export function getStorageBackend(): StorageBackendKind {
   if (hasPostgresConfig()) return "postgres";
   if (hasBlobConfig()) return "blob";
-  return "local";
+  return "memory";
 }

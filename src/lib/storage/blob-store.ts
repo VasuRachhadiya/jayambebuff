@@ -1,6 +1,5 @@
-import crypto from "crypto";
 import bcrypt from "bcryptjs";
-import { get, head, put, BlobPreconditionFailedError } from "@vercel/blob";
+import { get, head, put } from "@vercel/blob";
 import type { ChallanDTO } from "@/lib/types";
 import { hasBlobConfig } from "./backend";
 
@@ -39,70 +38,46 @@ export interface ChallansStateDoc {
   challans: ChallanDTO[];
 }
 
+declare global {
+  var __jabMemAuth: AuthStateDoc | undefined;
+  var __jabMemChallans: ChallansStateDoc | undefined;
+}
+
 async function streamToText(stream: ReadableStream<Uint8Array>): Promise<string> {
   return await new Response(stream).text();
 }
 
-async function readLocalJson<T>(relPath: string): Promise<{
-  data: T | null;
-  etag: string | undefined;
-}> {
-  const fs = await import("fs/promises");
-  const path = await import("path");
-  const fullPath = path.join(process.cwd(), ".data", relPath);
-  try {
-    const raw = await fs.readFile(fullPath, "utf8");
-    return {
-      data: JSON.parse(raw) as T,
-      etag: crypto.createHash("sha256").update(raw).digest("hex"),
-    };
-  } catch {
-    return { data: null, etag: undefined };
-  }
-}
-
-async function writeLocalJson<T>(relPath: string, data: T): Promise<void> {
-  const fs = await import("fs/promises");
-  const path = await import("path");
-  const fullPath = path.join(process.cwd(), ".data", relPath);
-  await fs.mkdir(path.dirname(fullPath), { recursive: true });
-  await fs.writeFile(fullPath, JSON.stringify(data, null, 2), "utf8");
-}
-
-async function readBlobJson<T>(pathname: string): Promise<{
-  data: T | null;
-  etag: string | undefined;
-}> {
+async function readStoreJson<T>(pathname: string): Promise<T | null> {
   if (!hasBlobConfig()) {
-    return readLocalJson<T>(pathname);
+    if (pathname === AUTH_PATH) {
+      return (globalThis.__jabMemAuth as T | undefined) ?? null;
+    }
+    return (globalThis.__jabMemChallans as T | undefined) ?? null;
   }
 
   try {
     const result = await get(pathname, { access: "private", useCache: false });
     if (!result || result.statusCode !== 200 || !result.stream) {
-      return { data: null, etag: undefined };
+      return null;
     }
     const text = await streamToText(result.stream);
-    return {
-      data: JSON.parse(text) as T,
-      etag: result.blob.etag,
-    };
+    return JSON.parse(text) as T;
   } catch (err) {
     const msg = err instanceof Error ? err.message.toLowerCase() : "";
     if (msg.includes("not found") || msg.includes("404")) {
-      return { data: null, etag: undefined };
+      return null;
     }
     throw err;
   }
 }
 
-async function writeBlobJson<T>(
-  pathname: string,
-  data: T,
-  ifMatch?: string
-): Promise<void> {
+async function writeStoreJson<T>(pathname: string, data: T): Promise<void> {
   if (!hasBlobConfig()) {
-    await writeLocalJson(pathname, data);
+    if (pathname === AUTH_PATH) {
+      globalThis.__jabMemAuth = data as AuthStateDoc;
+    } else {
+      globalThis.__jabMemChallans = data as ChallansStateDoc;
+    }
     return;
   }
 
@@ -111,50 +86,7 @@ async function writeBlobJson<T>(
     addRandomSuffix: false,
     allowOverwrite: true,
     contentType: "application/json",
-    ...(ifMatch ? { ifMatch } : {}),
   });
-}
-
-async function updateWithRetry<T>(
-  pathname: string,
-  initializer: () => Promise<T>,
-  mutator: (current: T) => { next: T; result: unknown } | Promise<{ next: T; result: unknown }>
-): Promise<{ state: T; result: unknown }> {
-  const maxAttempts = 5;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const { data, etag } = await readBlobJson<T>(pathname);
-    let current = data;
-    if (!current) {
-      current = await initializer();
-      await writeBlobJson(pathname, current);
-      // Re-read to get current ETag cleanly
-      const reread = await readBlobJson<T>(pathname);
-      const target = reread.data ?? current;
-      const { next, result } = await mutator(target);
-      try {
-        await writeBlobJson(pathname, next, reread.etag);
-        return { state: next, result };
-      } catch (err) {
-        if (err instanceof BlobPreconditionFailedError && attempt < maxAttempts - 1) {
-          continue;
-        }
-        throw err;
-      }
-    }
-
-    const { next, result } = await mutator(current);
-    try {
-      await writeBlobJson(pathname, next, etag);
-      return { state: next, result };
-    } catch (err) {
-      if (err instanceof BlobPreconditionFailedError && attempt < maxAttempts - 1) {
-        continue;
-      }
-      throw err;
-    }
-  }
-
-  throw new Error("Concurrent update conflict. Please try again.");
 }
 
 async function createInitialAuthDoc(): Promise<AuthStateDoc> {
@@ -162,7 +94,7 @@ async function createInitialAuthDoc(): Promise<AuthStateDoc> {
   const passwordHash = await bcrypt.hash(INITIAL_OWNER_TEMP_PASS, 12);
   return {
     owner: {
-      id: crypto.randomUUID(),
+      id: "owner-jay-ambe-buff",
       username: INITIAL_OWNER_USERNAME,
       passwordHash,
       createdAt: now,
@@ -180,41 +112,43 @@ async function createInitialChallansDoc(): Promise<ChallansStateDoc> {
 }
 
 export async function getOrSeedAuthDoc(): Promise<AuthStateDoc> {
-  const { data } = await readBlobJson<AuthStateDoc>(AUTH_PATH);
-  if (data) return data;
+  const existing = await readStoreJson<AuthStateDoc>(AUTH_PATH);
+  if (existing) return existing;
   const fresh = await createInitialAuthDoc();
-  await writeBlobJson(AUTH_PATH, fresh);
+  await writeStoreJson(AUTH_PATH, fresh);
   return fresh;
 }
 
 export async function mutateAuthDoc<R>(
-  fn: (doc: AuthStateDoc) => { next: AuthStateDoc; result: R } | Promise<{ next: AuthStateDoc; result: R }>
+  fn: (
+    doc: AuthStateDoc
+  ) => { next: AuthStateDoc; result: R } | Promise<{ next: AuthStateDoc; result: R }>
 ): Promise<R> {
-  const { result } = await updateWithRetry<AuthStateDoc>(
-    AUTH_PATH,
-    createInitialAuthDoc,
-    fn
-  );
-  return result as R;
+  const current = await getOrSeedAuthDoc();
+  const { next, result } = await fn(current);
+  await writeStoreJson(AUTH_PATH, next);
+  return result;
 }
 
 export async function getOrSeedChallansDoc(): Promise<ChallansStateDoc> {
-  const { data } = await readBlobJson<ChallansStateDoc>(CHALLANS_PATH);
-  if (data) return data;
+  const existing = await readStoreJson<ChallansStateDoc>(CHALLANS_PATH);
+  if (existing) return existing;
   const fresh = await createInitialChallansDoc();
-  await writeBlobJson(CHALLANS_PATH, fresh);
+  await writeStoreJson(CHALLANS_PATH, fresh);
   return fresh;
 }
 
 export async function mutateChallansDoc<R>(
-  fn: (doc: ChallansStateDoc) => { next: ChallansStateDoc; result: R } | Promise<{ next: ChallansStateDoc; result: R }>
+  fn: (
+    doc: ChallansStateDoc
+  ) =>
+    | { next: ChallansStateDoc; result: R }
+    | Promise<{ next: ChallansStateDoc; result: R }>
 ): Promise<R> {
-  const { result } = await updateWithRetry<ChallansStateDoc>(
-    CHALLANS_PATH,
-    createInitialChallansDoc,
-    fn
-  );
-  return result as R;
+  const current = await getOrSeedChallansDoc();
+  const { next, result } = await fn(current);
+  await writeStoreJson(CHALLANS_PATH, next);
+  return result;
 }
 
 export async function getChallansBlobSyncMeta(): Promise<{

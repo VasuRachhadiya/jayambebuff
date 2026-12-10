@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { getPool } from "@/lib/db/pool";
 import { ensureDatabaseInitialized } from "@/lib/db/init";
-import { hasPostgresConfig } from "@/lib/storage/backend";
+import { hasBlobConfig, hasPostgresConfig } from "@/lib/storage/backend";
 import {
   getOrSeedAuthDoc,
   mutateAuthDoc,
@@ -17,16 +17,66 @@ export const CSRF_COOKIE_NAME = "jab_csrf";
 // 10 years in seconds: persistent across browser/device restarts until explicit Log Out
 const PERSISTENT_MAX_AGE_SECONDS = 60 * 60 * 24 * 365 * 10;
 
-function isSecureCookie(): boolean {
-  return process.env.NODE_ENV === "production";
+function isHttpsRequest(req?: NextRequest): boolean {
+  if (!req) return false;
+  const proto = req.headers.get("x-forwarded-proto") ?? req.nextUrl.protocol;
+  return proto.replace(":", "").toLowerCase() === "https";
+}
+
+function getSigningSecret(): string {
+  return process.env.SESSION_SECRET ?? "jay-ambe-buff-session-pepper";
 }
 
 function hashToken(token: string): string {
-  const secret = process.env.SESSION_SECRET ?? "jay-ambe-buff-session-pepper";
   return crypto
-    .createHmac("sha256", secret)
+    .createHmac("sha256", getSigningSecret())
     .update(token)
     .digest("hex");
+}
+
+function signStatelessSession(payload: {
+  sessionId: string;
+  ownerId: string;
+  username: string;
+}): string {
+  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString(
+    "base64url"
+  );
+  const sig = crypto
+    .createHmac("sha256", getSigningSecret())
+    .update(encoded)
+    .digest("base64url");
+  return `st.${encoded}.${sig}`;
+}
+
+function verifyStatelessSession(token: string): AuthenticatedOwner | null {
+  if (!token.startsWith("st.")) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [, encoded, sig] = parts;
+  const expected = crypto
+    .createHmac("sha256", getSigningSecret())
+    .update(encoded)
+    .digest("base64url");
+  if (
+    sig.length !== expected.length ||
+    !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))
+  ) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(encoded, "base64url").toString("utf8")
+    ) as { sessionId?: string; ownerId?: string; username?: string };
+    if (!parsed.sessionId || !parsed.ownerId || !parsed.username) return null;
+    return {
+      sessionId: parsed.sessionId,
+      ownerId: parsed.ownerId,
+      username: parsed.username,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function parseDeviceLabel(userAgent: string | null): string {
@@ -106,10 +156,14 @@ export async function authenticateCredentials(
 
 export async function createOwnerSession(
   ownerId: string,
+  username: string,
   userAgent: string | null
 ): Promise<{ rawSessionToken: string; csrfToken: string; sessionId: string }> {
   const sessionId = crypto.randomUUID();
-  const rawSessionToken = crypto.randomBytes(32).toString("base64url");
+  const isMemoryMode = !hasPostgresConfig() && !hasBlobConfig();
+  const rawSessionToken = isMemoryMode
+    ? signStatelessSession({ sessionId, ownerId, username })
+    : crypto.randomBytes(32).toString("base64url");
   const tokenHash = hashToken(rawSessionToken);
   const csrfToken = crypto.randomBytes(24).toString("base64url");
   const deviceLabel = parseDeviceLabel(userAgent);
@@ -127,7 +181,6 @@ export async function createOwnerSession(
         lastSeenAt: now,
         revokedAt: null,
       };
-      // Keep active sessions + prune old revoked sessions > 30 days
       const activeSessions = doc.sessions.filter((s) => s.revokedAt === null);
       return {
         next: {
@@ -154,9 +207,10 @@ export async function createOwnerSession(
 export function attachSessionCookies(
   res: NextResponse,
   rawSessionToken: string,
-  csrfToken: string
+  csrfToken: string,
+  req?: NextRequest
 ): void {
-  const secure = isSecureCookie();
+  const secure = isHttpsRequest(req);
   const expires = new Date(Date.now() + PERSISTENT_MAX_AGE_SECONDS * 1000);
 
   res.cookies.set(SESSION_COOKIE_NAME, rawSessionToken, {
@@ -178,8 +232,8 @@ export function attachSessionCookies(
   });
 }
 
-export function clearSessionCookies(res: NextResponse): void {
-  const secure = isSecureCookie();
+export function clearSessionCookies(res: NextResponse, req?: NextRequest): void {
+  const secure = isHttpsRequest(req);
   res.cookies.set(SESSION_COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
@@ -208,13 +262,23 @@ export async function getCurrentOwner(): Promise<AuthenticatedOwner | null> {
       const session = doc.sessions.find(
         (s) => s.tokenHash === tokenHash && s.revokedAt === null
       );
-      if (!session || session.ownerId !== doc.owner.id) return null;
-
-      return {
-        ownerId: doc.owner.id,
-        username: doc.owner.username,
-        sessionId: session.id,
-      };
+      if (session && session.ownerId === doc.owner.id) {
+        return {
+          ownerId: doc.owner.id,
+          username: doc.owner.username,
+          sessionId: session.id,
+        };
+      }
+      if (!hasBlobConfig()) {
+        const stateless = verifyStatelessSession(rawToken);
+        const explicitlyRevoked = doc.sessions.some(
+          (s) => s.tokenHash === tokenHash && s.revokedAt !== null
+        );
+        if (stateless && !explicitlyRevoked) {
+          return stateless;
+        }
+      }
+      return null;
     }
 
     await ensureDatabaseInitialized();

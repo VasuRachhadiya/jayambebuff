@@ -543,13 +543,13 @@ export async function getChallansSyncVersion(): Promise<{
   count: number;
   latestUpdatedAt: string | null;
   maxChallanNo: number;
-  mode?: "postgres" | "blob" | "local";
+  mode?: "postgres" | "blob" | "memory";
 }> {
   if (!hasPostgresConfig()) {
     const meta = await getChallansBlobSyncMeta();
     return {
       ...meta,
-      mode: process.env.BLOB_READ_WRITE_TOKEN ? "blob" : "local",
+      mode: process.env.BLOB_READ_WRITE_TOKEN ? "blob" : "memory",
     };
   }
 
