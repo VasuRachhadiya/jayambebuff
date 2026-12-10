@@ -177,25 +177,27 @@ export function AccountSettingsClient({
   return (
     <div className="min-h-screen bg-stone-50 dark:bg-zinc-950">
       <header className="border-b border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
+        <div className="max-w-4xl mx-auto px-3.5 sm:px-6 py-3.5 flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 dark:border-zinc-700 px-3 py-1.5 text-sm font-medium text-stone-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
+              className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-stone-200 dark:border-zinc-700 px-2.5 sm:px-3 py-1.5 text-sm font-medium text-stone-700 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800"
             >
               <ArrowLeft className="h-4 w-4" />
-              Dashboard
+              <span className="hidden sm:inline">Dashboard</span>
             </Link>
-            <div>
-              <h1 className="text-base sm:text-lg font-bold text-stone-900 dark:text-zinc-100">
+            <div className="min-w-0">
+              <h1 className="text-base sm:text-lg font-bold text-stone-900 dark:text-zinc-100 truncate">
                 Account Settings
               </h1>
-              <p className="text-xs text-stone-500 dark:text-zinc-400">
-                JAY AMBE BUFF (JOB WORK) · Owner Credentials & Sessions
+              <p className="text-xs text-stone-500 dark:text-zinc-400 truncate">
+                JAY AMBE BUFF (JOB WORK)
               </p>
             </div>
           </div>
-          <ThemeToggle />
+          <div className="shrink-0">
+            <ThemeToggle />
+          </div>
         </div>
       </header>
 

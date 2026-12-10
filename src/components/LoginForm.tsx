@@ -74,7 +74,7 @@ export function LoginForm() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-stone-50 dark:bg-zinc-950 px-4 py-6 sm:px-6">
+    <div className="min-h-[100dvh] flex flex-col justify-between bg-stone-50 dark:bg-zinc-950 px-4 py-5 sm:px-6">
       <div className="flex justify-end max-w-md w-full mx-auto">
         <ThemeToggle />
       </div>
