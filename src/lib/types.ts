@@ -36,6 +36,7 @@ export interface ChallanSuggestions {
   itemNames: string[];
   itemDescriptions: string[];
   pcDigits: string[];
+  quantities: string[];
 }
 
 export interface SessionInfoDTO {

@@ -1037,23 +1037,68 @@ export function ChallanFormModal({
                       </div>
 
                       {/* Quantity */}
-                      <div className="col-span-1 sm:col-span-2">
-                        <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
-                          Quantity *
-                        </label>
+                      <div className="col-span-1 sm:col-span-2 relative">
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400">
+                            Quantity *
+                          </label>
+                          {suggestions.quantities.length > 0 && (
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() =>
+                                toggleMenuFor(`quantity-${row.key}`)
+                              }
+                              className="text-[11px] font-medium text-[#4C1E0D] dark:text-amber-400 hover:underline cursor-pointer"
+                            >
+                              {openMenu?.id === `quantity-${row.key}`
+                                ? "Hide"
+                                : "Recent"}
+                            </button>
+                          )}
+                        </div>
                         <input
                           type="number"
                           inputMode="numeric"
                           min={1}
                           step={1}
-                          onKeyDown={blockNonDigitKeys}
+                          onKeyDown={(e) => {
+                            blockNonDigitKeys(e);
+                            handleEscapeKey(e);
+                          }}
                           value={row.quantity}
-                          onChange={(e) =>
-                            updateItem(row.key, "quantity", e.target.value)
+                          onFocus={() => {
+                            if (suggestions.quantities.length > 0) {
+                              openMenuFor(`quantity-${row.key}`);
+                            }
+                          }}
+                          onBlur={() =>
+                            handleFieldBlur(`quantity-${row.key}`)
                           }
+                          onChange={(e) => {
+                            updateItem(row.key, "quantity", e.target.value);
+                            if (suggestions.quantities.length > 0) {
+                              openMenuFor(`quantity-${row.key}`);
+                            }
+                          }}
                           placeholder="Quantity"
                           required
                           className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-right font-semibold text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        />
+                        <SuggestionDropdown
+                          isOpen={openMenu?.id === `quantity-${row.key}`}
+                          items={filterStringSuggestions(
+                            suggestions.quantities,
+                            row.quantity,
+                            openMenu?.id === `quantity-${row.key}` &&
+                              openMenu.showAll
+                          )}
+                          getKey={(val) => val}
+                          onSelect={(val) => {
+                            updateItem(row.key, "quantity", val);
+                            setOpenMenu(null);
+                          }}
+                          renderItem={(val) => val}
                         />
                       </div>
 
