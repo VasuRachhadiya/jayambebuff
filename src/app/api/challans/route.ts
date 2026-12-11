@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { metric } from "@vercel/functions";
 import { getCurrentOwner, verifyCsrf } from "@/lib/auth/session";
 import {
   createChallan,
@@ -69,6 +70,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: firstIssue }, { status: 400 });
   }
 
+  const startedAt = performance.now();
   try {
     const challan = await createChallan(parsed.data);
 
@@ -80,12 +82,16 @@ export async function POST(req: NextRequest) {
         .catch((e) => console.error("Backup adapter error:", e));
     }
 
+    metric("challan.created", 1, { outcome: "success" });
     return NextResponse.json({ challan }, { status: 201 });
   } catch (err) {
+    metric("challan.created", 1, { outcome: "error" });
     console.error("POST /api/challans error:", err);
     return NextResponse.json(
       { error: "Failed to create delivery challan." },
       { status: 500 }
     );
+  } finally {
+    metric("challan.create.duration_ms", performance.now() - startedAt);
   }
 }

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { metric } from "@vercel/functions";
 import { getCurrentOwner, verifyCsrf } from "@/lib/auth/session";
 import {
   deleteChallan,
@@ -56,9 +57,11 @@ export async function PATCH(
   }
 
   const { id } = await context.params;
+  const startedAt = performance.now();
   try {
     const updated = await updateChallan(id, parsed.data);
     if (!updated) {
+      metric("challan.updated", 1, { outcome: "not_found" });
       return NextResponse.json(
         { error: "Challan not found." },
         { status: 404 }
@@ -72,13 +75,17 @@ export async function PATCH(
         .catch((e) => console.error("Backup adapter error:", e));
     }
 
+    metric("challan.updated", 1, { outcome: "success" });
     return NextResponse.json({ challan: updated });
   } catch (err) {
+    metric("challan.updated", 1, { outcome: "error" });
     console.error("PATCH /api/challans/[id] error:", err);
     return NextResponse.json(
       { error: "Failed to update delivery challan." },
       { status: 500 }
     );
+  } finally {
+    metric("challan.update.duration_ms", performance.now() - startedAt);
   }
 }
 

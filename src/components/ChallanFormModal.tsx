@@ -50,6 +50,65 @@ function getTodayISTFormatted(): string {
   return `${d}-${m}-${y}`;
 }
 
+function ddmmyyyyToIso(val: string): string {
+  if (!/^\d{2}-\d{2}-\d{4}$/.test(val.trim())) return "";
+  const [dd, mm, yyyy] = val.trim().split("-");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function isoToDDMMYYYY(iso: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso.trim())) return "";
+  const [yyyy, mm, dd] = iso.trim().split("-");
+  return `${dd}-${mm}-${yyyy}`;
+}
+
+function filterStringSuggestions(
+  items: string[],
+  query: string,
+  showAll: boolean,
+  limit = 10
+): string[] {
+  if (showAll) return items.slice(0, limit);
+  const q = query.trim().toLowerCase();
+  if (!q) return items.slice(0, limit);
+  return items.filter((v) => v.toLowerCase().includes(q)).slice(0, limit);
+}
+
+interface SuggestionDropdownProps<T> {
+  isOpen: boolean;
+  items: T[];
+  getKey: (item: T) => string;
+  onSelect: (item: T) => void;
+  renderItem: (item: T) => React.ReactNode;
+}
+
+function SuggestionDropdown<T>({
+  isOpen,
+  items,
+  getKey,
+  onSelect,
+  renderItem,
+}: SuggestionDropdownProps<T>) {
+  if (!isOpen || items.length === 0) return null;
+  return (
+    <div className="absolute left-0 right-0 z-30 mt-1 w-full rounded-xl border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg max-h-48 overflow-y-auto">
+      {items.map((item) => (
+        <button
+          key={getKey(item)}
+          type="button"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            onSelect(item);
+          }}
+          className="w-full text-left px-3.5 py-2 text-sm text-stone-900 dark:text-zinc-100 hover:bg-stone-100 dark:hover:bg-zinc-800 border-b last:border-b-0 border-stone-100 dark:border-zinc-800 cursor-pointer"
+        >
+          {renderItem(item)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function makeEmptyItem(): ItemDraft {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -131,29 +190,91 @@ export function ChallanFormModal({
     return [makeEmptyItem()];
   });
 
-  const [showPartyMenu, setShowPartyMenu] = useState(false);
-  const [showVehicleMenu, setShowVehicleMenu] = useState(false);
+  const [openMenu, setOpenMenu] = useState<{
+    id: string;
+    showAll: boolean;
+  } | null>(null);
   const [showLivePreview, setShowLivePreview] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  const openMenuFor = (id: string, showAll = false) => {
+    setOpenMenu({ id, showAll });
+  };
+
+  const toggleMenuFor = (id: string) => {
+    setOpenMenu((curr) =>
+      curr?.id === id ? null : { id, showAll: true }
+    );
+  };
+
+  const handleFieldBlur = (id: string) => {
+    window.setTimeout(() => {
+      setOpenMenu((curr) => (curr?.id === id ? null : curr));
+    }, 180);
+  };
+
+  const handleEscapeKey = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      setOpenMenu(null);
+    }
+  };
+
   const filteredParties = useMemo(() => {
+    if (openMenu?.id === "partyName" && openMenu.showAll) {
+      return suggestions.parties.slice(0, 10);
+    }
     const q = partyName.trim().toLowerCase();
-    if (!q) return suggestions.parties.slice(0, 8);
+    if (!q) return suggestions.parties.slice(0, 10);
     return suggestions.parties
       .filter((p) => p.partyName.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [partyName, suggestions.parties]);
+      .slice(0, 10);
+  }, [partyName, suggestions.parties, openMenu]);
 
-  const filteredVehicles = useMemo(() => {
-    const q = vehicleNumber.trim().toLowerCase();
-    if (!q) return suggestions.vehicles.slice(0, 8);
-    return suggestions.vehicles
-      .filter((v) => v.toLowerCase().includes(q))
-      .slice(0, 8);
-  }, [vehicleNumber, suggestions.vehicles]);
+  const orderedAddresses = useMemo(() => {
+    const matchedParty = suggestions.parties.find(
+      (p) => p.partyName.trim().toLowerCase() === partyName.trim().toLowerCase()
+    );
+    if (!matchedParty?.partyAddress) return suggestions.partyAddresses;
+    const rest = suggestions.partyAddresses.filter(
+      (addr) =>
+        addr.trim().toLowerCase() !==
+        matchedParty.partyAddress.trim().toLowerCase()
+    );
+    return [matchedParty.partyAddress, ...rest];
+  }, [partyName, suggestions.parties, suggestions.partyAddresses]);
+
+  const filteredAddresses = useMemo(
+    () =>
+      filterStringSuggestions(
+        orderedAddresses,
+        partyAddress,
+        openMenu?.id === "partyAddress" && openMenu.showAll
+      ),
+    [orderedAddresses, partyAddress, openMenu]
+  );
+
+  const filteredVehicles = useMemo(
+    () =>
+      filterStringSuggestions(
+        suggestions.vehicles,
+        vehicleNumber,
+        openMenu?.id === "vehicleNumber" && openMenu.showAll
+      ),
+    [suggestions.vehicles, vehicleNumber, openMenu]
+  );
+
+  const filteredPartyChallanNos = useMemo(
+    () =>
+      filterStringSuggestions(
+        suggestions.partyChallanNos,
+        partyChallanNo,
+        openMenu?.id === "partyChallanNo" && openMenu.showAll
+      ),
+    [suggestions.partyChallanNos, partyChallanNo, openMenu]
+  );
 
   const totalQuantity = useMemo(
     () =>
@@ -168,7 +289,7 @@ export function ChallanFormModal({
     () => ({
       id: initialChallan?.id ?? "preview",
       challanNo: initialChallan?.challanNo ?? nextChallanNoPreview,
-      challanDate,
+      challanDate: challanDate || getTodayISTFormatted(),
       partyName: partyName || "PARTY NAME",
       partyAddress: partyAddress || "Party Address",
       vehicleNumber: vehicleNumber || "-",
@@ -203,7 +324,7 @@ export function ChallanFormModal({
   const handleSelectParty = (party: PartySuggestion) => {
     setPartyName(party.partyName.toUpperCase());
     setPartyAddress(party.partyAddress);
-    setShowPartyMenu(false);
+    setOpenMenu(null);
   };
 
   const updateItem = (
@@ -272,14 +393,15 @@ export function ChallanFormModal({
       }
     }
 
-    if (isEdit && !/^\d{2}-\d{2}-\d{4}$/.test(challanDate.trim())) {
-      setError("Date must be in DD-MM-YYYY format.");
+    if (!/^\d{2}-\d{2}-\d{4}$/.test(challanDate.trim())) {
+      setError("Please select a valid Date (DD-MM-YYYY).");
       return;
     }
 
     setSaving(true);
     try {
       const payload = {
+        challanDate: challanDate.trim(),
         partyName: partyName.trim().toUpperCase(),
         partyAddress: partyAddress.trim(),
         vehicleNumber: vehicleNumber.trim().toUpperCase(),
@@ -290,7 +412,6 @@ export function ChallanFormModal({
           pcDigits: row.pcDigits,
           quantity: Number.parseInt(row.quantity, 10),
         })),
-        ...(isEdit ? { challanDate: challanDate.trim() } : {}),
       };
 
       if (isEdit && initialChallan) {
@@ -410,38 +531,71 @@ export function ChallanFormModal({
                   htmlFor="challan-date"
                   className="block text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400 mb-1.5"
                 >
-                  Date
+                  Date *
                 </label>
                 <input
                   id="challan-date"
-                  type="text"
-                  value={challanDate}
-                  onChange={(e) => setChallanDate(e.target.value)}
-                  readOnly={!isEdit}
-                  placeholder="Date"
-                  className={`w-full rounded-lg border px-3 py-2 text-sm ${
-                    isEdit
-                      ? "border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] focus:outline-none"
-                      : "border-stone-200 dark:border-zinc-800 bg-stone-100 dark:bg-zinc-900 text-stone-600 dark:text-zinc-300 cursor-not-allowed"
-                  }`}
+                  type="date"
+                  value={ddmmyyyyToIso(challanDate)}
+                  onChange={(e) => {
+                    const iso = e.target.value;
+                    setChallanDate(iso ? isoToDDMMYYYY(iso) : "");
+                  }}
+                  required
+                  className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
                 />
               </div>
 
-              <div>
-                <label
-                  htmlFor="party-challan-no"
-                  className="block text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400 mb-1.5"
-                >
-                  Party Challan no. *
-                </label>
+              <div className="relative">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="party-challan-no"
+                    className="block text-xs font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400"
+                  >
+                    Party Challan no. *
+                  </label>
+                  {suggestions.partyChallanNos.length > 0 && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => toggleMenuFor("partyChallanNo")}
+                      className="text-xs font-medium text-[#4C1E0D] dark:text-amber-400 hover:underline cursor-pointer"
+                    >
+                      {openMenu?.id === "partyChallanNo" ? "Hide" : "Recent"}
+                    </button>
+                  )}
+                </div>
                 <input
                   id="party-challan-no"
                   type="text"
+                  autoComplete="off"
                   value={partyChallanNo}
-                  onChange={(e) => setUppercaseInput(e, setPartyChallanNo)}
+                  onFocus={() => {
+                    if (suggestions.partyChallanNos.length > 0) {
+                      openMenuFor("partyChallanNo");
+                    }
+                  }}
+                  onBlur={() => handleFieldBlur("partyChallanNo")}
+                  onKeyDown={handleEscapeKey}
+                  onChange={(e) => {
+                    setUppercaseInput(e, setPartyChallanNo);
+                    if (suggestions.partyChallanNos.length > 0) {
+                      openMenuFor("partyChallanNo");
+                    }
+                  }}
                   placeholder="Party Challan no."
                   required
                   className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm uppercase text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
+                />
+                <SuggestionDropdown
+                  isOpen={openMenu?.id === "partyChallanNo"}
+                  items={filteredPartyChallanNos}
+                  getKey={(val) => val}
+                  onSelect={(val) => {
+                    setPartyChallanNo(val.toUpperCase());
+                    setOpenMenu(null);
+                  }}
+                  renderItem={(val) => val}
                 />
               </div>
             </div>
@@ -462,66 +616,112 @@ export function ChallanFormModal({
                     {suggestions.parties.length > 0 && (
                       <button
                         type="button"
-                        onClick={() => setShowPartyMenu((v) => !v)}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => toggleMenuFor("partyName")}
                         className="text-xs font-medium text-[#4C1E0D] dark:text-amber-400 hover:underline cursor-pointer"
                       >
-                        {showPartyMenu ? "Hide saved parties" : "Saved parties"}
+                        {openMenu?.id === "partyName"
+                          ? "Hide saved parties"
+                          : "Saved parties"}
                       </button>
                     )}
                   </div>
                   <input
                     id="party-name"
                     type="text"
+                    autoComplete="off"
                     value={partyName}
                     onFocus={() => {
-                      if (suggestions.parties.length > 0) setShowPartyMenu(true);
+                      if (suggestions.parties.length > 0) {
+                        openMenuFor("partyName");
+                      }
                     }}
-                    onBlur={() => setTimeout(() => setShowPartyMenu(false), 180)}
-                    onChange={(e) => setUppercaseInput(e, setPartyName)}
+                    onBlur={() => handleFieldBlur("partyName")}
+                    onKeyDown={handleEscapeKey}
+                    onChange={(e) => {
+                      setUppercaseInput(e, setPartyName);
+                      if (suggestions.parties.length > 0) {
+                        openMenuFor("partyName");
+                      }
+                    }}
                     placeholder="Party Name"
                     required
                     className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2.5 text-sm font-semibold uppercase text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
                   />
 
-                  {showPartyMenu && filteredParties.length > 0 && (
-                    <div className="absolute z-20 mt-1 w-full rounded-xl border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg max-h-56 overflow-y-auto">
-                      {filteredParties.map((p) => (
-                        <button
-                          key={p.partyName}
-                          type="button"
-                          onMouseDown={(e) => {
-                            e.preventDefault();
-                            handleSelectParty(p);
-                          }}
-                          className="w-full text-left px-3.5 py-2.5 hover:bg-stone-100 dark:hover:bg-zinc-800 border-b last:border-b-0 border-stone-100 dark:border-zinc-800 cursor-pointer"
-                        >
-                          <div className="text-sm font-semibold text-stone-900 dark:text-zinc-100">
-                            {p.partyName}
-                          </div>
-                          <div className="text-xs text-stone-500 dark:text-zinc-400 line-clamp-1">
-                            {p.partyAddress}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  <SuggestionDropdown
+                    isOpen={openMenu?.id === "partyName"}
+                    items={filteredParties}
+                    getKey={(p) => p.partyName}
+                    onSelect={handleSelectParty}
+                    renderItem={(p) => (
+                      <>
+                        <div className="text-sm font-semibold text-stone-900 dark:text-zinc-100">
+                          {p.partyName}
+                        </div>
+                        <div className="text-xs text-stone-500 dark:text-zinc-400 line-clamp-1">
+                          {p.partyAddress}
+                        </div>
+                      </>
+                    )}
+                  />
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="party-address"
-                    className="block text-sm font-medium text-stone-700 dark:text-zinc-300 mb-1.5"
-                  >
-                    Party Address *
-                  </label>
+                <div className="relative">
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label
+                      htmlFor="party-address"
+                      className="block text-sm font-medium text-stone-700 dark:text-zinc-300"
+                    >
+                      Party Address *
+                    </label>
+                    {suggestions.partyAddresses.length > 0 && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => toggleMenuFor("partyAddress")}
+                        className="text-xs font-medium text-[#4C1E0D] dark:text-amber-400 hover:underline cursor-pointer"
+                      >
+                        {openMenu?.id === "partyAddress"
+                          ? "Hide saved addresses"
+                          : "Saved addresses"}
+                      </button>
+                    )}
+                  </div>
                   <textarea
                     id="party-address"
                     rows={3}
                     value={partyAddress}
-                    onChange={(e) => setPartyAddress(e.target.value)}
+                    onFocus={() => {
+                      if (suggestions.partyAddresses.length > 0) {
+                        openMenuFor("partyAddress");
+                      }
+                    }}
+                    onBlur={() => handleFieldBlur("partyAddress")}
+                    onKeyDown={handleEscapeKey}
+                    onChange={(e) => {
+                      setPartyAddress(e.target.value);
+                      if (suggestions.partyAddresses.length > 0) {
+                        openMenuFor("partyAddress");
+                      }
+                    }}
                     placeholder="Party Address"
                     required
                     className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2 text-sm text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
+                  />
+                  <SuggestionDropdown
+                    isOpen={openMenu?.id === "partyAddress"}
+                    items={filteredAddresses}
+                    getKey={(addr) => addr}
+                    onSelect={(addr) => {
+                      setPartyAddress(addr);
+                      setOpenMenu(null);
+                    }}
+                    renderItem={(addr) => (
+                      <span className="whitespace-pre-line line-clamp-2">
+                        {addr}
+                      </span>
+                    )}
                   />
                 </div>
               </div>
@@ -539,46 +739,47 @@ export function ChallanFormModal({
                   {suggestions.vehicles.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setShowVehicleMenu((v) => !v)}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => toggleMenuFor("vehicleNumber")}
                       className="text-xs font-medium text-[#4C1E0D] dark:text-amber-400 hover:underline cursor-pointer"
                     >
-                      {showVehicleMenu ? "Hide" : "Recent"}
+                      {openMenu?.id === "vehicleNumber" ? "Hide" : "Recent"}
                     </button>
                   )}
                 </div>
                 <input
                   id="vehicle-number"
                   type="text"
+                  autoComplete="off"
                   value={vehicleNumber}
                   onFocus={() => {
-                    if (suggestions.vehicles.length > 0)
-                      setShowVehicleMenu(true);
+                    if (suggestions.vehicles.length > 0) {
+                      openMenuFor("vehicleNumber");
+                    }
                   }}
-                  onBlur={() => setTimeout(() => setShowVehicleMenu(false), 180)}
-                  onChange={(e) => setUppercaseInput(e, setVehicleNumber)}
+                  onBlur={() => handleFieldBlur("vehicleNumber")}
+                  onKeyDown={handleEscapeKey}
+                  onChange={(e) => {
+                    setUppercaseInput(e, setVehicleNumber);
+                    if (suggestions.vehicles.length > 0) {
+                      openMenuFor("vehicleNumber");
+                    }
+                  }}
                   placeholder="Vehicle Number"
                   required
                   className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-950 px-3.5 py-2.5 text-sm uppercase text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] dark:focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-[#4C1E0D]/20"
                 />
 
-                {showVehicleMenu && filteredVehicles.length > 0 && (
-                  <div className="absolute z-20 mt-1 w-full rounded-xl border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg max-h-48 overflow-y-auto">
-                    {filteredVehicles.map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          setVehicleNumber(v.toUpperCase());
-                          setShowVehicleMenu(false);
-                        }}
-                        className="w-full text-left px-3.5 py-2 text-sm text-stone-900 dark:text-zinc-100 hover:bg-stone-100 dark:hover:bg-zinc-800 border-b last:border-b-0 border-stone-100 dark:border-zinc-800 cursor-pointer"
-                      >
-                        {v}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                <SuggestionDropdown
+                  isOpen={openMenu?.id === "vehicleNumber"}
+                  items={filteredVehicles}
+                  getKey={(v) => v}
+                  onSelect={(v) => {
+                    setVehicleNumber(v.toUpperCase());
+                    setOpenMenu(null);
+                  }}
+                  renderItem={(v) => v}
+                />
               </div>
             </div>
 
@@ -633,39 +834,112 @@ export function ChallanFormModal({
 
                       {/* Item Name (2 inputs) */}
                       <div className="col-span-2 sm:col-span-5 space-y-2">
-                        <div>
-                          <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
-                            Item Name *
-                          </label>
+                        <div className="relative">
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400">
+                              Item Name *
+                            </label>
+                            {suggestions.itemNames.length > 0 && (
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() =>
+                                  toggleMenuFor(`itemName-${row.key}`)
+                                }
+                                className="text-[11px] font-medium text-[#4C1E0D] dark:text-amber-400 hover:underline cursor-pointer"
+                              >
+                                {openMenu?.id === `itemName-${row.key}`
+                                  ? "Hide"
+                                  : "Recent"}
+                              </button>
+                            )}
+                          </div>
                           <input
                             type="text"
+                            autoComplete="off"
                             value={row.itemName}
-                            onChange={(e) =>
-                              updateItem(row.key, "itemName", e.target.value)
+                            onFocus={() => {
+                              if (suggestions.itemNames.length > 0) {
+                                openMenuFor(`itemName-${row.key}`);
+                              }
+                            }}
+                            onBlur={() =>
+                              handleFieldBlur(`itemName-${row.key}`)
                             }
+                            onKeyDown={handleEscapeKey}
+                            onChange={(e) => {
+                              updateItem(row.key, "itemName", e.target.value);
+                              if (suggestions.itemNames.length > 0) {
+                                openMenuFor(`itemName-${row.key}`);
+                              }
+                            }}
                             placeholder="Item Name"
                             required
                             className="w-full rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm font-semibold text-stone-900 dark:text-zinc-100 focus:border-[#4C1E0D] focus:outline-none"
                           />
+                          <SuggestionDropdown
+                            isOpen={openMenu?.id === `itemName-${row.key}`}
+                            items={filterStringSuggestions(
+                              suggestions.itemNames,
+                              row.itemName,
+                              openMenu?.id === `itemName-${row.key}` &&
+                                openMenu.showAll
+                            )}
+                            getKey={(val) => val}
+                            onSelect={(val) => {
+                              updateItem(row.key, "itemName", val);
+                              setOpenMenu(null);
+                            }}
+                            renderItem={(val) => val}
+                          />
                         </div>
-                        <div>
-                          <label className="block text-xs font-medium text-stone-500 dark:text-zinc-400 mb-1">
-                            Sub-description
-                          </label>
+                        <div className="relative">
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="block text-xs font-medium text-stone-500 dark:text-zinc-400">
+                              Sub-description
+                            </label>
+                            {suggestions.itemDescriptions.length > 0 && (
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() =>
+                                  toggleMenuFor(`itemDesc-${row.key}`)
+                                }
+                                className="text-[11px] font-medium text-[#4C1E0D] dark:text-amber-400 hover:underline cursor-pointer"
+                              >
+                                {openMenu?.id === `itemDesc-${row.key}`
+                                  ? "Hide"
+                                  : "Recent"}
+                              </button>
+                            )}
+                          </div>
                           <div className="flex items-stretch rounded-lg border border-stone-200 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-900 focus-within:border-[#4C1E0D]">
                             <span className="inline-flex items-center px-2.5 bg-stone-100 dark:bg-zinc-800 border-r border-stone-200 dark:border-zinc-700 text-sm font-bold text-stone-600 dark:text-zinc-300 select-none">
                               (
                             </span>
                             <input
                               type="text"
+                              autoComplete="off"
                               value={row.itemDescription}
-                              onChange={(e) =>
+                              onFocus={() => {
+                                if (suggestions.itemDescriptions.length > 0) {
+                                  openMenuFor(`itemDesc-${row.key}`);
+                                }
+                              }}
+                              onBlur={() =>
+                                handleFieldBlur(`itemDesc-${row.key}`)
+                              }
+                              onKeyDown={handleEscapeKey}
+                              onChange={(e) => {
                                 updateItem(
                                   row.key,
                                   "itemDescription",
                                   e.target.value
-                                )
-                              }
+                                );
+                                if (suggestions.itemDescriptions.length > 0) {
+                                  openMenuFor(`itemDesc-${row.key}`);
+                                }
+                              }}
                               placeholder="Sub-description"
                               className="w-full px-2.5 py-1.5 text-sm text-stone-800 dark:text-zinc-200 bg-transparent focus:outline-none"
                             />
@@ -673,14 +947,45 @@ export function ChallanFormModal({
                               )
                             </span>
                           </div>
+                          <SuggestionDropdown
+                            isOpen={openMenu?.id === `itemDesc-${row.key}`}
+                            items={filterStringSuggestions(
+                              suggestions.itemDescriptions,
+                              row.itemDescription,
+                              openMenu?.id === `itemDesc-${row.key}` &&
+                                openMenu.showAll
+                            )}
+                            getKey={(val) => val}
+                            onSelect={(val) => {
+                              updateItem(row.key, "itemDescription", val);
+                              setOpenMenu(null);
+                            }}
+                            renderItem={(val) => `(${val})`}
+                          />
                         </div>
                       </div>
 
                       {/* PC NO. with fixed non-editable R- prefix */}
-                      <div className="col-span-1 sm:col-span-3">
-                        <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1">
-                          PC NO. *
-                        </label>
+                      <div className="col-span-1 sm:col-span-3 relative">
+                        <div className="flex items-center justify-between mb-1">
+                          <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400">
+                            PC NO. *
+                          </label>
+                          {suggestions.pcDigits.length > 0 && (
+                            <button
+                              type="button"
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() =>
+                                toggleMenuFor(`pcDigits-${row.key}`)
+                              }
+                              className="text-[11px] font-medium text-[#4C1E0D] dark:text-amber-400 hover:underline cursor-pointer"
+                            >
+                              {openMenu?.id === `pcDigits-${row.key}`
+                                ? "Hide"
+                                : "Recent"}
+                            </button>
+                          )}
+                        </div>
                         <div className="flex items-stretch rounded-lg border border-stone-300 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-900 focus-within:border-[#4C1E0D]">
                           <span className="inline-flex items-center px-2.5 bg-stone-100 dark:bg-zinc-800 border-r border-stone-300 dark:border-zinc-700 text-sm font-bold text-stone-700 dark:text-zinc-200 select-none">
                             R-
@@ -690,16 +995,45 @@ export function ChallanFormModal({
                             inputMode="numeric"
                             min={0}
                             step={1}
-                            onKeyDown={blockNonDigitKeys}
+                            onKeyDown={(e) => {
+                              blockNonDigitKeys(e);
+                              handleEscapeKey(e);
+                            }}
                             value={row.pcDigits}
-                            onChange={(e) =>
-                              updateItem(row.key, "pcDigits", e.target.value)
+                            onFocus={() => {
+                              if (suggestions.pcDigits.length > 0) {
+                                openMenuFor(`pcDigits-${row.key}`);
+                              }
+                            }}
+                            onBlur={() =>
+                              handleFieldBlur(`pcDigits-${row.key}`)
                             }
+                            onChange={(e) => {
+                              updateItem(row.key, "pcDigits", e.target.value);
+                              if (suggestions.pcDigits.length > 0) {
+                                openMenuFor(`pcDigits-${row.key}`);
+                              }
+                            }}
                             placeholder="PC NO."
                             required
                             className="w-full px-2.5 sm:px-3 py-2 text-sm text-stone-900 dark:text-zinc-100 bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </div>
+                        <SuggestionDropdown
+                          isOpen={openMenu?.id === `pcDigits-${row.key}`}
+                          items={filterStringSuggestions(
+                            suggestions.pcDigits,
+                            row.pcDigits,
+                            openMenu?.id === `pcDigits-${row.key}` &&
+                              openMenu.showAll
+                          )}
+                          getKey={(val) => val}
+                          onSelect={(val) => {
+                            updateItem(row.key, "pcDigits", val);
+                            setOpenMenu(null);
+                          }}
+                          renderItem={(val) => `R-${val}`}
+                        />
                       </div>
 
                       {/* Quantity */}

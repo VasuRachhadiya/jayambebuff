@@ -114,6 +114,7 @@ export const challanItemInputSchema = z.object({
 });
 
 export const createChallanSchema = z.object({
+  challanDate: challanDateSchema.optional(),
   partyName: z
     .string()
     .transform((v) => sanitizeText(v, false).toUpperCase())

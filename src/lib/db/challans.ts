@@ -187,6 +187,7 @@ export async function getChallanById(id: string): Promise<ChallanDTO | null> {
 }
 
 export interface CreateChallanPayload {
+  challanDate?: string;
   partyName: string;
   partyAddress: string;
   vehicleNumber: string;
@@ -210,7 +211,7 @@ export async function createChallan(
   payload: CreateChallanPayload
 ): Promise<ChallanDTO> {
   const challanId = crypto.randomUUID();
-  const challanDate = formatChallanDateIST();
+  const challanDate = payload.challanDate?.trim() || formatChallanDateIST();
   const totalQuantity = payload.items.reduce((sum, i) => sum + i.quantity, 0);
 
   if (!hasPostgresConfig()) {
@@ -481,14 +482,44 @@ export async function deleteChallan(id: string): Promise<boolean> {
   return deleted;
 }
 
+function addUniqueSuggestion(
+  seen: Set<string>,
+  list: string[],
+  raw: string,
+  limit = 50
+): void {
+  const trimmed = raw.trim();
+  const key = trimmed.toLowerCase();
+  if (!trimmed || seen.has(key) || list.length >= limit) return;
+  seen.add(key);
+  list.push(trimmed);
+}
+
+function stripOuterParens(val: string): string {
+  return val.trim().replace(/^\(+|\)+$/g, "").trim();
+}
+
 export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
   if (!hasPostgresConfig()) {
     const doc = await getOrSeedChallansDoc();
-    const sorted = [...doc.challans].sort((a, b) => b.challanNo - a.challanNo);
+    const sorted = [...doc.challans].sort(
+      (a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt) || b.challanNo - a.challanNo
+    );
     const seenParties = new Set<string>();
     const parties: PartySuggestion[] = [];
+    const seenAddresses = new Set<string>();
+    const partyAddresses: string[] = [];
     const seenVehicles = new Set<string>();
     const vehicles: string[] = [];
+    const seenPartyChallanNos = new Set<string>();
+    const partyChallanNos: string[] = [];
+    const seenItemNames = new Set<string>();
+    const itemNames: string[] = [];
+    const seenItemDescriptions = new Set<string>();
+    const itemDescriptions: string[] = [];
+    const seenPcDigits = new Set<string>();
+    const pcDigits: string[] = [];
 
     for (const c of sorted) {
       const pk = c.partyName.trim().toLowerCase();
@@ -496,47 +527,140 @@ export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
         seenParties.add(pk);
         parties.push({ partyName: c.partyName, partyAddress: c.partyAddress });
       }
-      const vk = c.vehicleNumber.trim().toLowerCase();
-      if (vk && !seenVehicles.has(vk) && vehicles.length < 50) {
-        seenVehicles.add(vk);
-        vehicles.push(c.vehicleNumber);
+      addUniqueSuggestion(seenAddresses, partyAddresses, c.partyAddress);
+      addUniqueSuggestion(seenVehicles, vehicles, c.vehicleNumber);
+      addUniqueSuggestion(seenPartyChallanNos, partyChallanNos, c.partyChallanNo);
+
+      for (const item of c.items) {
+        addUniqueSuggestion(seenItemNames, itemNames, item.itemName);
+        addUniqueSuggestion(
+          seenItemDescriptions,
+          itemDescriptions,
+          stripOuterParens(item.itemDescription)
+        );
+        addUniqueSuggestion(
+          seenPcDigits,
+          pcDigits,
+          item.pcNo.replace(/^R-/i, "")
+        );
       }
     }
-    return { parties, vehicles };
+    return {
+      parties,
+      partyAddresses,
+      vehicles,
+      partyChallanNos,
+      itemNames,
+      itemDescriptions,
+      pcDigits,
+    };
   }
 
   await ensureDatabaseInitialized();
   const pool = getPool();
 
-  const partiesRes = await pool.query<{
-    party_name: string;
-    party_address: string;
-  }>(`
-    SELECT DISTINCT ON (LOWER(party_name))
-      party_name,
-      party_address
-    FROM challans
-    ORDER BY LOWER(party_name), created_at DESC
-    LIMIT 50
-  `);
+  const [
+    partiesRes,
+    addressesRes,
+    vehiclesRes,
+    partyChallanNosRes,
+    itemsRes,
+  ] = await Promise.all([
+    pool.query<{ party_name: string; party_address: string }>(`
+      SELECT party_name, party_address
+      FROM (
+        SELECT DISTINCT ON (LOWER(TRIM(party_name)))
+          party_name,
+          party_address,
+          updated_at
+        FROM challans
+        WHERE TRIM(party_name) <> ''
+        ORDER BY LOWER(TRIM(party_name)), updated_at DESC
+      ) sub
+      ORDER BY updated_at DESC
+      LIMIT 50
+    `),
+    pool.query<{ party_address: string }>(`
+      SELECT party_address
+      FROM (
+        SELECT DISTINCT ON (LOWER(TRIM(party_address)))
+          party_address,
+          updated_at
+        FROM challans
+        WHERE TRIM(party_address) <> ''
+        ORDER BY LOWER(TRIM(party_address)), updated_at DESC
+      ) sub
+      ORDER BY updated_at DESC
+      LIMIT 50
+    `),
+    pool.query<{ vehicle_number: string }>(`
+      SELECT vehicle_number
+      FROM (
+        SELECT DISTINCT ON (LOWER(TRIM(vehicle_number)))
+          vehicle_number,
+          updated_at
+        FROM challans
+        WHERE TRIM(vehicle_number) <> ''
+        ORDER BY LOWER(TRIM(vehicle_number)), updated_at DESC
+      ) sub
+      ORDER BY updated_at DESC
+      LIMIT 50
+    `),
+    pool.query<{ party_challan_no: string }>(`
+      SELECT party_challan_no
+      FROM (
+        SELECT DISTINCT ON (LOWER(TRIM(party_challan_no)))
+          party_challan_no,
+          updated_at
+        FROM challans
+        WHERE TRIM(party_challan_no) <> ''
+        ORDER BY LOWER(TRIM(party_challan_no)), updated_at DESC
+      ) sub
+      ORDER BY updated_at DESC
+      LIMIT 50
+    `),
+    pool.query<{
+      item_name: string;
+      item_description: string;
+      pc_no: string;
+    }>(`
+      SELECT ci.item_name, ci.item_description, ci.pc_no
+      FROM challan_items ci
+      INNER JOIN challans c ON c.id = ci.challan_id
+      ORDER BY c.updated_at DESC, ci.row_index ASC
+      LIMIT 300
+    `),
+  ]);
 
-  const vehiclesRes = await pool.query<{ vehicle_number: string }>(`
-    SELECT DISTINCT ON (LOWER(vehicle_number))
-      vehicle_number
-    FROM challans
-    WHERE TRIM(vehicle_number) <> ''
-    ORDER BY LOWER(vehicle_number), created_at DESC
-    LIMIT 50
-  `);
+  const seenItemNames = new Set<string>();
+  const itemNames: string[] = [];
+  const seenItemDescriptions = new Set<string>();
+  const itemDescriptions: string[] = [];
+  const seenPcDigits = new Set<string>();
+  const pcDigits: string[] = [];
 
-  const parties: PartySuggestion[] = partiesRes.rows.map((r) => ({
-    partyName: r.party_name,
-    partyAddress: r.party_address,
-  }));
+  for (const r of itemsRes.rows) {
+    addUniqueSuggestion(seenItemNames, itemNames, r.item_name);
+    addUniqueSuggestion(
+      seenItemDescriptions,
+      itemDescriptions,
+      stripOuterParens(r.item_description)
+    );
+    addUniqueSuggestion(seenPcDigits, pcDigits, r.pc_no.replace(/^R-/i, ""));
+  }
 
-  const vehicles = vehiclesRes.rows.map((r) => r.vehicle_number);
-
-  return { parties, vehicles };
+  return {
+    parties: partiesRes.rows.map((r) => ({
+      partyName: r.party_name,
+      partyAddress: r.party_address,
+    })),
+    partyAddresses: addressesRes.rows.map((r) => r.party_address),
+    vehicles: vehiclesRes.rows.map((r) => r.vehicle_number),
+    partyChallanNos: partyChallanNosRes.rows.map((r) => r.party_challan_no),
+    itemNames,
+    itemDescriptions,
+    pcDigits,
+  };
 }
 
 export async function getChallansSyncVersion(): Promise<{

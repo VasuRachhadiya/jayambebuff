@@ -30,7 +30,12 @@ export interface PartySuggestion {
 
 export interface ChallanSuggestions {
   parties: PartySuggestion[];
+  partyAddresses: string[];
   vehicles: string[];
+  partyChallanNos: string[];
+  itemNames: string[];
+  itemDescriptions: string[];
+  pcDigits: string[];
 }
 
 export interface SessionInfoDTO {
