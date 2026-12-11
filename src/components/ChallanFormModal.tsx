@@ -23,6 +23,7 @@ interface ItemDraft {
   key: string;
   itemName: string;
   itemDescription: string;
+  pcPrefix: string;
   pcDigits: string;
   quantity: string;
 }
@@ -109,11 +110,33 @@ function SuggestionDropdown<T>({
   );
 }
 
+function splitPcNo(pcNo: string): { pcPrefix: string; pcDigits: string } {
+  const trimmed = pcNo.trim().toUpperCase();
+  const match = trimmed.match(/^([A-Z0-9]+)-(\d+)$/);
+  if (match) {
+    return { pcPrefix: match[1], pcDigits: match[2] };
+  }
+  const digitsOnly = trimmed.match(/^(\d+)$/);
+  if (digitsOnly) {
+    return { pcPrefix: "", pcDigits: digitsOnly[1] };
+  }
+  return {
+    pcPrefix: trimmed.replace(/[^A-Z]/g, "") || "R",
+    pcDigits: trimmed.replace(/\D/g, ""),
+  };
+}
+
+function formatPcNo(prefix: string, digits: string): string {
+  const cleanPrefix = prefix.trim().toUpperCase();
+  return cleanPrefix ? `${cleanPrefix}-${digits}` : digits;
+}
+
 function makeEmptyItem(): ItemDraft {
   return {
     key: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     itemName: "",
     itemDescription: "",
+    pcPrefix: "R",
     pcDigits: "",
     quantity: "",
   };
@@ -179,13 +202,17 @@ export function ChallanFormModal({
     if (initialChallan && initialChallan.items.length > 0) {
       return [...initialChallan.items]
         .sort((a, b) => a.rowIndex - b.rowIndex)
-        .map((item) => ({
-          key: item.id,
-          itemName: item.itemName,
-          itemDescription: stripOuterParens(item.itemDescription),
-          pcDigits: item.pcNo.replace(/^R-/i, ""),
-          quantity: String(item.quantity),
-        }));
+        .map((item) => {
+          const parsedPc = splitPcNo(item.pcNo);
+          return {
+            key: item.id,
+            itemName: item.itemName,
+            itemDescription: stripOuterParens(item.itemDescription),
+            pcPrefix: parsedPc.pcPrefix,
+            pcDigits: parsedPc.pcDigits,
+            quantity: String(item.quantity),
+          };
+        });
     }
     return [makeEmptyItem()];
   });
@@ -304,7 +331,7 @@ export function ChallanFormModal({
         rowIndex: idx + 1,
         itemName: item.itemName || "Item Name",
         itemDescription: formatWithParens(item.itemDescription),
-        pcNo: `R-${item.pcDigits || "0000"}`,
+        pcNo: formatPcNo(item.pcPrefix, item.pcDigits || "0000"),
         quantity: Number.parseInt(item.quantity, 10) || 0,
       })),
     }),
@@ -335,6 +362,12 @@ export function ChallanFormModal({
     setItems((prev) =>
       prev.map((row) => {
         if (row.key !== key) return row;
+        if (field === "pcPrefix") {
+          return {
+            ...row,
+            pcPrefix: value.toUpperCase().replace(/[^A-Z0-9]/g, ""),
+          };
+        }
         if (field === "pcDigits" || field === "quantity") {
           return { ...row, [field]: value.replace(/\D/g, "") };
         }
@@ -383,7 +416,7 @@ export function ChallanFormModal({
         return;
       }
       if (!/^\d+$/.test(row.pcDigits)) {
-        setError(`Row #${i + 1}: PC NO. must contain numbers only after R-.`);
+        setError(`Row #${i + 1}: PC NO. must contain numbers.`);
         return;
       }
       const qty = Number.parseInt(row.quantity, 10);
@@ -409,7 +442,7 @@ export function ChallanFormModal({
         items: items.map((row) => ({
           itemName: row.itemName.trim(),
           itemDescription: formatWithParens(row.itemDescription),
-          pcDigits: row.pcDigits,
+          pcNo: formatPcNo(row.pcPrefix, row.pcDigits),
           quantity: Number.parseInt(row.quantity, 10),
         })),
       };
@@ -965,31 +998,55 @@ export function ChallanFormModal({
                         </div>
                       </div>
 
-                      {/* PC NO. with fixed non-editable R- prefix */}
+                      {/* PC NO. with editable prefix and numeric value */}
                       <div className="col-span-1 sm:col-span-3 relative">
                         <div className="flex items-center justify-between mb-1">
                           <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400">
                             PC NO. *
                           </label>
-                          {suggestions.pcDigits.length > 0 && (
+                          {suggestions.pcNos.length > 0 && (
                             <button
                               type="button"
                               onMouseDown={(e) => e.preventDefault()}
                               onClick={() =>
-                                toggleMenuFor(`pcDigits-${row.key}`)
+                                toggleMenuFor(`pcNo-${row.key}`)
                               }
                               className="text-[11px] font-medium text-[#4C1E0D] dark:text-amber-400 hover:underline cursor-pointer"
                             >
-                              {openMenu?.id === `pcDigits-${row.key}`
+                              {openMenu?.id === `pcNo-${row.key}`
                                 ? "Hide"
                                 : "Recent"}
                             </button>
                           )}
                         </div>
                         <div className="flex items-stretch rounded-lg border border-stone-300 dark:border-zinc-700 overflow-hidden bg-white dark:bg-zinc-900 focus-within:border-[#4C1E0D]">
-                          <span className="inline-flex items-center px-2.5 bg-stone-100 dark:bg-zinc-800 border-r border-stone-300 dark:border-zinc-700 text-sm font-bold text-stone-700 dark:text-zinc-200 select-none">
-                            R-
-                          </span>
+                          <input
+                            type="text"
+                            autoComplete="off"
+                            aria-label="PC NO. prefix"
+                            maxLength={10}
+                            value={row.pcPrefix}
+                            onFocus={() => {
+                              if (suggestions.pcNos.length > 0) {
+                                openMenuFor(`pcNo-${row.key}`);
+                              }
+                            }}
+                            onBlur={() => handleFieldBlur(`pcNo-${row.key}`)}
+                            onKeyDown={handleEscapeKey}
+                            onChange={(e) => {
+                              updateItem(row.key, "pcPrefix", e.target.value);
+                              if (suggestions.pcNos.length > 0) {
+                                openMenuFor(`pcNo-${row.key}`);
+                              }
+                            }}
+                            placeholder="R"
+                            className="w-11 sm:w-12 shrink-0 px-1.5 py-2 text-center bg-stone-100 dark:bg-zinc-800 border-r border-stone-300 dark:border-zinc-700 text-sm font-bold uppercase text-stone-800 dark:text-zinc-100 focus:bg-white dark:focus:bg-zinc-900 focus:outline-none"
+                          />
+                          {row.pcPrefix && (
+                            <span className="inline-flex items-center px-1 bg-stone-50 dark:bg-zinc-800/60 border-r border-stone-200 dark:border-zinc-700 text-sm font-bold text-stone-500 dark:text-zinc-400 select-none">
+                              -
+                            </span>
+                          )}
                           <input
                             type="number"
                             inputMode="numeric"
@@ -1001,38 +1058,51 @@ export function ChallanFormModal({
                             }}
                             value={row.pcDigits}
                             onFocus={() => {
-                              if (suggestions.pcDigits.length > 0) {
-                                openMenuFor(`pcDigits-${row.key}`);
+                              if (suggestions.pcNos.length > 0) {
+                                openMenuFor(`pcNo-${row.key}`);
                               }
                             }}
-                            onBlur={() =>
-                              handleFieldBlur(`pcDigits-${row.key}`)
-                            }
+                            onBlur={() => handleFieldBlur(`pcNo-${row.key}`)}
                             onChange={(e) => {
                               updateItem(row.key, "pcDigits", e.target.value);
-                              if (suggestions.pcDigits.length > 0) {
-                                openMenuFor(`pcDigits-${row.key}`);
+                              if (suggestions.pcNos.length > 0) {
+                                openMenuFor(`pcNo-${row.key}`);
                               }
                             }}
                             placeholder="PC NO."
                             required
-                            className="w-full px-2.5 sm:px-3 py-2 text-sm text-stone-900 dark:text-zinc-100 bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            className="w-full min-w-0 px-2.5 sm:px-3 py-2 text-sm text-stone-900 dark:text-zinc-100 bg-transparent focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </div>
                         <SuggestionDropdown
-                          isOpen={openMenu?.id === `pcDigits-${row.key}`}
+                          isOpen={openMenu?.id === `pcNo-${row.key}`}
                           items={filterStringSuggestions(
-                            suggestions.pcDigits,
-                            row.pcDigits,
-                            openMenu?.id === `pcDigits-${row.key}` &&
+                            suggestions.pcNos,
+                            row.pcDigits
+                              ? formatPcNo(row.pcPrefix, row.pcDigits)
+                              : row.pcPrefix !== "R"
+                                ? row.pcPrefix
+                                : "",
+                            openMenu?.id === `pcNo-${row.key}` &&
                               openMenu.showAll
                           )}
                           getKey={(val) => val}
                           onSelect={(val) => {
-                            updateItem(row.key, "pcDigits", val);
+                            const parsedPc = splitPcNo(val);
+                            setItems((prev) =>
+                              prev.map((r) =>
+                                r.key === row.key
+                                  ? {
+                                      ...r,
+                                      pcPrefix: parsedPc.pcPrefix,
+                                      pcDigits: parsedPc.pcDigits,
+                                    }
+                                  : r
+                              )
+                            );
                             setOpenMenu(null);
                           }}
-                          renderItem={(val) => `R-${val}`}
+                          renderItem={(val) => val}
                         />
                       </div>
 

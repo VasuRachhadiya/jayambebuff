@@ -35,7 +35,7 @@ export interface ChallanSuggestions {
   partyChallanNos: string[];
   itemNames: string[];
   itemDescriptions: string[];
-  pcDigits: string[];
+  pcNos: string[];
   quantities: string[];
 }
 

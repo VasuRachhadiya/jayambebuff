@@ -195,7 +195,7 @@ export interface CreateChallanPayload {
   items: Array<{
     itemName: string;
     itemDescription: string;
-    pcDigits: string;
+    pcNo: string;
     quantity: number;
   }>;
 }
@@ -236,7 +236,7 @@ export async function createChallan(
           rowIndex: idx + 1,
           itemName: item.itemName,
           itemDescription: item.itemDescription,
-          pcNo: `R-${item.pcDigits}`,
+          pcNo: item.pcNo,
           quantity: item.quantity,
         })),
       };
@@ -294,7 +294,6 @@ export async function createChallan(
     for (let idx = 0; idx < payload.items.length; idx++) {
       const item = payload.items[idx];
       const itemId = crypto.randomUUID();
-      const formattedPcNo = `R-${item.pcDigits}`;
       const itemRes = await client.query<RawItemRow>(
         `INSERT INTO challan_items (
           id, challan_id, row_index, item_name, item_description, pc_no, quantity
@@ -307,7 +306,7 @@ export async function createChallan(
           idx + 1,
           item.itemName,
           item.itemDescription,
-          formattedPcNo,
+          item.pcNo,
           item.quantity,
         ]
       );
@@ -358,7 +357,7 @@ export async function updateChallan(
           rowIndex: i + 1,
           itemName: item.itemName,
           itemDescription: item.itemDescription,
-          pcNo: `R-${item.pcDigits}`,
+          pcNo: item.pcNo,
           quantity: item.quantity,
         })),
       };
@@ -419,7 +418,6 @@ export async function updateChallan(
     for (let idx = 0; idx < payload.items.length; idx++) {
       const item = payload.items[idx];
       const itemId = crypto.randomUUID();
-      const formattedPcNo = `R-${item.pcDigits}`;
       const itemRes = await client.query<RawItemRow>(
         `INSERT INTO challan_items (
           id, challan_id, row_index, item_name, item_description, pc_no, quantity
@@ -432,7 +430,7 @@ export async function updateChallan(
           idx + 1,
           item.itemName,
           item.itemDescription,
-          formattedPcNo,
+          item.pcNo,
           item.quantity,
         ]
       );
@@ -518,8 +516,8 @@ export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
     const itemNames: string[] = [];
     const seenItemDescriptions = new Set<string>();
     const itemDescriptions: string[] = [];
-    const seenPcDigits = new Set<string>();
-    const pcDigits: string[] = [];
+    const seenPcNos = new Set<string>();
+    const pcNos: string[] = [];
     const seenQuantities = new Set<string>();
     const quantities: string[] = [];
 
@@ -540,11 +538,7 @@ export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
           itemDescriptions,
           stripOuterParens(item.itemDescription)
         );
-        addUniqueSuggestion(
-          seenPcDigits,
-          pcDigits,
-          item.pcNo.replace(/^R-/i, "")
-        );
+        addUniqueSuggestion(seenPcNos, pcNos, item.pcNo);
         if (item.quantity > 0) {
           addUniqueSuggestion(seenQuantities, quantities, String(item.quantity));
         }
@@ -557,7 +551,7 @@ export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
       partyChallanNos,
       itemNames,
       itemDescriptions,
-      pcDigits,
+      pcNos,
       quantities,
     };
   }
@@ -643,8 +637,8 @@ export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
   const itemNames: string[] = [];
   const seenItemDescriptions = new Set<string>();
   const itemDescriptions: string[] = [];
-  const seenPcDigits = new Set<string>();
-  const pcDigits: string[] = [];
+  const seenPcNos = new Set<string>();
+  const pcNos: string[] = [];
   const seenQuantities = new Set<string>();
   const quantities: string[] = [];
 
@@ -655,7 +649,7 @@ export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
       itemDescriptions,
       stripOuterParens(r.item_description)
     );
-    addUniqueSuggestion(seenPcDigits, pcDigits, r.pc_no.replace(/^R-/i, ""));
+    addUniqueSuggestion(seenPcNos, pcNos, r.pc_no);
     if (r.quantity > 0) {
       addUniqueSuggestion(seenQuantities, quantities, String(r.quantity));
     }
@@ -671,7 +665,7 @@ export async function getChallanSuggestions(): Promise<ChallanSuggestions> {
     partyChallanNos: partyChallanNosRes.rows.map((r) => r.party_challan_no),
     itemNames,
     itemDescriptions,
-    pcDigits,
+    pcNos,
     quantities,
   };
 }

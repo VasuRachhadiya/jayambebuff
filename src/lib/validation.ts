@@ -87,31 +87,63 @@ export function formatParenthesizedDescription(raw: string): string {
   return inner.length > 0 ? `(${inner})` : "";
 }
 
-export const challanItemInputSchema = z.object({
-  itemName: z
-    .string()
-    .transform((v) => sanitizeText(v, false))
-    .refine((v) => v.length >= 1, "Item name is required.")
-    .refine((v) => v.length <= 200, "Item name is too long."),
-  itemDescription: z
-    .string()
-    .optional()
-    .default("")
-    .transform((v) => formatParenthesizedDescription(v))
-    .refine((v) => v.length <= 250, "Description is too long."),
-  pcDigits: z
-    .string()
-    .transform((v) => extractPcDigits(v))
-    .refine(
-      (v) => /^\d{1,12}$/.test(v),
-      "PC NO. must contain numbers only (after R-)."
-    ),
-  quantity: z.coerce
-    .number()
-    .int("Quantity must be a whole number.")
-    .min(1, "Quantity must be at least 1.")
-    .max(1_000_000_000, "Quantity is too large."),
-});
+export const challanItemInputSchema = z
+  .object({
+    itemName: z
+      .string()
+      .transform((v) => sanitizeText(v, false))
+      .refine((v) => v.length >= 1, "Item name is required.")
+      .refine((v) => v.length <= 200, "Item name is too long."),
+    itemDescription: z
+      .string()
+      .optional()
+      .default("")
+      .transform((v) => formatParenthesizedDescription(v))
+      .refine((v) => v.length <= 250, "Description is too long."),
+    pcNo: z
+      .string()
+      .transform((v) => sanitizeText(v, false).toUpperCase())
+      .optional(),
+    pcDigits: z
+      .string()
+      .transform((v) => extractPcDigits(v))
+      .optional(),
+    quantity: z.coerce
+      .number()
+      .int("Quantity must be a whole number.")
+      .min(1, "Quantity must be at least 1.")
+      .max(1_000_000_000, "Quantity is too large."),
+  })
+  .superRefine((data, ctx) => {
+    const hasPcNo = Boolean(data.pcNo && data.pcNo.trim().length > 0);
+    if (hasPcNo) {
+      const val = data.pcNo!.trim();
+      if (!/^(?:[A-Z0-9]{1,10}-)?\d{1,12}$/.test(val)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "PC NO. must be in format like R-7853 or numbers only.",
+          path: ["pcNo"],
+        });
+      }
+      return;
+    }
+
+    if (!data.pcDigits || !/^\d{1,12}$/.test(data.pcDigits)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "PC NO. must contain numbers.",
+        path: ["pcDigits"],
+      });
+    }
+  })
+  .transform((data) => ({
+    itemName: data.itemName,
+    itemDescription: data.itemDescription,
+    pcNo: data.pcNo?.trim()
+      ? data.pcNo.trim()
+      : `R-${data.pcDigits ?? ""}`,
+    quantity: data.quantity,
+  }));
 
 export const createChallanSchema = z.object({
   challanDate: challanDateSchema.optional(),
